@@ -1,0 +1,4 @@
+*.env
+local-docs
+__pycache__
+.venv*

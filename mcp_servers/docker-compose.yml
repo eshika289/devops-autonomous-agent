@@ -1,0 +1,61 @@
+name: support-agent
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      JENKINS_MCP_URL: http://jenkins-mcp:8000/mcp
+      JIRA_MCP_URL: http://jira-mcp:8000/mcp
+    depends_on:
+      - jenkins-mcp
+      - jira-mcp
+
+  jenkins-mcp:
+    build:
+      context: .
+      dockerfile: jenkins/Dockerfile
+    environment:
+      JENKINS_URL: http://host.docker.internal:8080
+      JENKINS_USER: ${JENKINS_USER:-}
+      JENKINS_TOKEN: ${JENKINS_TOKEN:-}
+      POLICY_ISSUER_URL: http://token-issuer:8001/v1/policy
+    depends_on:
+      token-issuer:
+        condition: service_healthy
+
+  jira-mcp:
+    build:
+      context: .
+      dockerfile: jira/Dockerfile
+    environment:
+      JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
+      JIRA_USEREMAIL: ${JIRA_USEREMAIL:-}
+      JIRA_CLOUD_ID: ${JIRA_CLOUD_ID:-}
+      JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY:-}
+
+  token-issuer:
+    build:
+      context: ./token-issuer
+    environment:
+      AUTH_DB_PATH: /data/authorization.db
+      TOKEN_ISSUER_ADMIN_TOKEN: ${TOKEN_ISSUER_ADMIN_TOKEN:-}
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - token-issuer-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  token-issuer-data:
