@@ -1,6 +1,12 @@
-When you want to get information about Jenkins resources, follow these instructions:
+---
+name: continuous-integration
+description: Use when inspecting Jenkins jobs, folders, builds, console output, or job configuration. Requires the workspace Jenkins MCP server.
+---
 
-- Use the following command to load your Jenkins credentials: `source ./.env`
-- DO NOT PROCEED IF JENKINS_USER is not `devops-agent`
-- Use the following api call to validate your credentials before proceeding: `curl -u $JENKINS_USER:$JENKINS_TOKEN $JENKINS_URL/api/json`.
-- NEVER ATTEMPT TO MODIFY OR DELETE ANY RESOURCES. NEVER ATTEMPT TO TRIGGER BUILDS. The devops-agent has read-only access to Jenkins resources, so you can use it to gather information about Jenkins resources.
+When you need information about Jenkins resources:
+
+- Use the workspace `jenkins` MCP server and its tools for all Jenkins access. Do not use `curl`, shell commands, direct HTTP requests, or another Jenkins integration as a fallback.
+- Use tools list to identify what tools are available. If a there is no tool for the task you need, stop and report that the Jenkins MCP server does not support it. Do not attempt to bypass the MCP server with direct Jenkins access.
+- If the `jenkins` MCP server or its required tool is unavailable, stop and ask the user to enable/restart the workspace MCP server. Do not bypass it with direct Jenkins access.
+- Jenkins access is read-only. Never attempt to modify or delete Jenkins resources, change job configuration, or trigger builds.
+- All the jobs relevant to this repostitory are located in the `APP-01` folder. Perform all Jenkins access within the `APP-01` folder. Do not attempt to access jobs outside of this folder.
