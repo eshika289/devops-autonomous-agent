@@ -1,2 +1,4 @@
 *.env
-local-docs/*
+local-docs
+__pycache__
+.venv*

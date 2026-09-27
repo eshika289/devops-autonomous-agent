@@ -1,0 +1,19 @@
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "jenkins_mcp_token",
+      "description": "Paste the Jenkins MCP token retrieved from your team's Vault namespace",
+      "password": true
+    }
+  ],
+  "servers": {
+    "jenkins": {
+      "type": "http",
+      "url": "http://localhost:3000/mcp/jenkins",
+      "headers": {
+        "Authorization": "Bearer ${input:jenkins_mcp_token}"
+      }
+    }
+  }
+}
