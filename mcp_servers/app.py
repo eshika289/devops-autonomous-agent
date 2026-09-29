@@ -5,9 +5,10 @@ from flask import Flask, Response, request, stream_with_context
 
 
 app = Flask(__name__)
-MCP_UPSTREAM_URL = os.environ.get(
+JENKINS_MCP_URL = os.environ.get(
     "JENKINS_MCP_URL", "http://localhost:8000/mcp"
 )
+JIRA_MCP_URL = os.environ.get("JIRA_MCP_URL", "http://localhost:8001/mcp")
 HOP_BY_HOP_HEADERS = {
     "connection",
     "keep-alive",
@@ -20,12 +21,7 @@ HOP_BY_HOP_HEADERS = {
 }
 
 
-@app.route(
-    "/mcp/jenkins",
-    methods=["DELETE", "GET", "HEAD", "OPTIONS", "POST"],
-    strict_slashes=False,
-)
-def proxy_jenkins_mcp():
+def proxy_mcp(upstream_url, service_name):
     upstream_headers = {
         name: value
         for name, value in request.headers.items()
@@ -35,7 +31,7 @@ def proxy_jenkins_mcp():
     try:
         upstream_response = requests.request(
             method=request.method,
-            url=MCP_UPSTREAM_URL,
+            url=upstream_url,
             params=request.args,
             headers=upstream_headers,
             data=request.get_data(),
@@ -44,7 +40,7 @@ def proxy_jenkins_mcp():
             allow_redirects=False,
         )
     except requests.RequestException as error:
-        return {"error": f"Jenkins MCP service unavailable: {error}"}, 502
+        return {"error": f"{service_name} MCP service unavailable: {error}"}, 502
 
     response_headers = {
         name: value
@@ -64,3 +60,21 @@ def proxy_jenkins_mcp():
         status=upstream_response.status_code,
         headers=response_headers,
     )
+
+
+@app.route(
+    "/mcp/jenkins",
+    methods=["DELETE", "GET", "HEAD", "OPTIONS", "POST"],
+    strict_slashes=False,
+)
+def proxy_jenkins_mcp():
+    return proxy_mcp(JENKINS_MCP_URL, "Jenkins")
+
+
+@app.route(
+    "/mcp/jira",
+    methods=["DELETE", "GET", "HEAD", "OPTIONS", "POST"],
+    strict_slashes=False,
+)
+def proxy_jira_mcp():
+    return proxy_mcp(JIRA_MCP_URL, "Jira")

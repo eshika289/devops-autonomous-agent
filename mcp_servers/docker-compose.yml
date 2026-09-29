@@ -9,8 +9,10 @@ services:
       - "3000:3000"
     environment:
       JENKINS_MCP_URL: http://jenkins-mcp:8000/mcp
+      JIRA_MCP_URL: http://jira-mcp:8000/mcp
     depends_on:
       - jenkins-mcp
+      - jira-mcp
 
   jenkins-mcp:
     build:
@@ -24,6 +26,16 @@ services:
     depends_on:
       token-issuer:
         condition: service_healthy
+
+  jira-mcp:
+    build:
+      context: .
+      dockerfile: jira/Dockerfile
+    environment:
+      JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
+      JIRA_USEREMAIL: ${JIRA_USEREMAIL:-eshikamalgari@gmail.com}
+      JIRA_CLOUD_ID: ${JIRA_CLOUD_ID:-7663e4e1-dfd8-42a7-8879-cc14cbef85b5}
+      JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY:-DS}
 
   token-issuer:
     build:
