@@ -155,8 +155,24 @@ def _move_story_to_status(issue_key, target_status):
 
 @mcp.tool(name="moveStoryToInProgress")
 def move_story_to_in_progress(issue_key: str) -> dict:
-    """Move a Jira story to In Progress."""
-    return _move_story_to_status(issue_key, "In Progress")
+    """Assign a Jira story to the authenticated user and move it to In Progress."""
+    encoded_key = _issue_key(issue_key)
+    current_user = jira_request("GET", "/myself")
+    account_id = current_user.get("accountId")
+    if not account_id:
+        raise ValueError("Jira did not return an account ID for the authenticated user")
+
+    jira_request(
+        "PUT",
+        f"/issue/{encoded_key}/assignee",
+        json={"accountId": account_id},
+    )
+    result = _move_story_to_status(issue_key, "In Progress")
+    return {
+        **result,
+        "assignee_account_id": account_id,
+        "assignee_display_name": current_user.get("displayName"),
+    }
 
 
 @mcp.tool(name="moveStoryToInReview")

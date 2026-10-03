@@ -20,5 +20,6 @@ one in its Jira field catalog.
   status is `To Do`, including summary, description, status, comments, and
   acceptance criteria when configured.
 - `addComment(issue_key, comment)` adds a comment to an issue.
-- `moveStoryToInProgress(issue_key)` transitions an issue to `In Progress`.
+- `moveStoryToInProgress(issue_key)` assigns an issue to the Jira account
+  authenticated by the MCP server, then transitions it to `In Progress`.
 - `moveStoryToInReview(issue_key)` transitions an issue to `In Review`.
