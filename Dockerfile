@@ -1,2 +1,4 @@
-FROM alpine
-CMD ["echo", "Hello from inside Docker!"]
+FROM python:3.11-slim
+WORKDIR /app
+COPY script.py .
+CMD ["python", "script.py"]
