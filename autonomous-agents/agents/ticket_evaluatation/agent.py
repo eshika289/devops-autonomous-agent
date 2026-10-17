@@ -1,6 +1,4 @@
 import json
-from typing import Literal
-
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
@@ -12,9 +10,6 @@ class TicketDecision(BaseModel):
 	key: str = Field(description="The Jira issue key from the input ticket")
 	candidate: bool = Field(
 		description="Whether the ticket is suitable for autonomous DevOps work"
-	)
-	categories: list[Literal["jenkins", "github", "aws", "non_candidate"]] = Field(
-		description="Every applicable category; use non_candidate by itself when not eligible"
 	)
 	rationale: str = Field(description="Brief evidence-based reason for the decision")
 
@@ -59,24 +54,10 @@ async def evaluate_tickets(
 			decisions.append({
 				"key": key,
 				"candidate": False,
-				"categories": ["non_candidate"],
 				"rationale": "No decision was returned for this ticket; defaulted to not eligible.",
 			})
 			continue
 
-		categories = list(dict.fromkeys(decision["categories"]))
-		if decision["candidate"]:
-			categories = [category for category in categories if category != "non_candidate"]
-			if not categories:
-				decision.update(
-					candidate=False,
-					categories=["non_candidate"],
-					rationale="The eligibility response was inconsistent; defaulted to not eligible.",
-				)
-			else:
-				decision["categories"] = categories
-		else:
-			decision["categories"] = ["non_candidate"]
 		decisions.append(decision)
 
 	return decisions
