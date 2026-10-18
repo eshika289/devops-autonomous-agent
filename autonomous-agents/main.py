@@ -108,29 +108,6 @@ async def main() -> None:
 
 	model = ChatOpenAI(model=os.environ.get("OPENAI_MODEL", "gpt-4o-mini"))
 
-	async def collect_tickets_node(state: AgentState) -> dict[str, str]:
-		my_tools = get_tools(tools, "collect_tickets", agent_tools_mapping)
-		return await collect_tickets(my_tools, state)
-
-	def get_next_ticket(state: AgentState) -> dict:
-		pending_tickets = state["pending_tickets"]
-		if not pending_tickets:
-			return {"current_ticket": None, "current_decision": None}
-		return {
-			"pending_tickets": pending_tickets[1:],
-			"current_ticket": pending_tickets[0],
-			"current_decision": None,
-			"processing_result": None,
-		}
-
-	def route_ticket(state: AgentState) -> str:
-		ticket = state["current_ticket"]
-		if ticket is None:
-			return "finalize"
-		if previous_ineligibility_comment(ticket):
-			return "skip_previously_rejected"
-		return "evaluate"
-
 	def route_decision(state: AgentState) -> str:
 		decision = state["current_decision"]
 		if decision is None:
@@ -164,13 +141,10 @@ async def main() -> None:
 		await comment_ticket_not_eligible(my_tools, ticket, decision)
 		return {}
 
-	def skip_previously_rejected_ticket(state: AgentState) -> dict:
-		ticket = state["current_ticket"]
-		if ticket is None:
-			raise ValueError("Cannot skip a ticket without a current ticket.")
+	def summarize_previously_rejected(ticket: dict) -> str:
 		previous_comment = previous_ineligibility_comment(ticket)
 		if previous_comment is None:
-			raise ValueError("Ticket has no previous ineligibility comment to skip on.")
+			raise ValueError("Ticket has no previous ineligibility comment to summarize.")
 		rationale = previous_comment.partition("Rationale:")[2].strip()
 		title = ticket.get("summary") or ticket.get("title") or "Untitled ticket"
 		summary = (
@@ -179,7 +153,7 @@ async def main() -> None:
 		)
 		if rationale:
 			summary += f" Previous rationale: {rationale}"
-		return {"ticket_summaries": [*state["ticket_summaries"], summary]}
+		return summary
 
 	async def summarize_current_ticket(state: AgentState) -> dict:
 		ticket = state["current_ticket"]
@@ -205,29 +179,11 @@ async def main() -> None:
 		return {"summary": f"{header}\n\n" + "\n\n".join(state["ticket_summaries"])}
 
 	graph = StateGraph(AgentState)
-
-	# Add nodes to the graph
-	graph.add_node("collect_tickets", collect_tickets_node)
-	graph.add_node("get_next_ticket", get_next_ticket)
 	graph.add_node("evaluate_ticket_candidate", evaluate_ticket_candidate)
 	graph.add_node("begin_ticket_processing", begin_ticket_processing_node)
 	graph.add_node("comment_not_eligible", comment_not_eligible_node)
-	graph.add_node("skip_previously_rejected", skip_previously_rejected_ticket)
 	graph.add_node("summarize_current_ticket", summarize_current_ticket)
-	graph.add_node("finalize_summary", finalize_summary)
-
-	# Add edges to define the flow of execution
-	graph.add_edge(START, "collect_tickets")
-	graph.add_edge("collect_tickets", "get_next_ticket")
-	graph.add_conditional_edges(
-		"get_next_ticket",
-		route_ticket,
-		{
-			"evaluate": "evaluate_ticket_candidate",
-			"skip_previously_rejected": "skip_previously_rejected",
-			"finalize": "finalize_summary",
-		},
-	)
+	graph.add_edge(START, "evaluate_ticket_candidate")
 	graph.add_conditional_edges(
 		"evaluate_ticket_candidate",
 		route_decision,
@@ -238,33 +194,56 @@ async def main() -> None:
 	)
 	graph.add_edge("begin_ticket_processing", "summarize_current_ticket")
 	graph.add_edge("comment_not_eligible", "summarize_current_ticket")
-	graph.add_edge("skip_previously_rejected", "get_next_ticket")
-	graph.add_edge("summarize_current_ticket", "get_next_ticket")
-	graph.add_edge("finalize_summary", END)
+	graph.add_edge("summarize_current_ticket", END)
+	compiled_ticket_graph = graph.compile()
 
-	compiled_graph = graph.compile()
+	ticket_response = await collect_tickets(
+		get_tools(tools, "collect_tickets", agent_tools_mapping), {}
+	)
+	ticket_summaries = []
+	eligible_ticket_count = 0
+	for ticket in ticket_response["pending_tickets"]:
+		async def run_ticket(current_ticket: dict) -> dict:
+			if previous_ineligibility_comment(current_ticket):
+				return {
+					"ticket_summaries": [summarize_previously_rejected(current_ticket)],
+					"eligible_ticket_count": 0,
+				}
+			return await compiled_ticket_graph.ainvoke(
+				{
+					"pending_tickets": [],
+					"current_ticket": current_ticket,
+					"current_decision": None,
+					"processing_result": None,
+					"ticket_summaries": [],
+					"eligible_ticket_count": 0,
+					"summary": "",
+				}
+			)
 
-	@traceable(name="DevOps Autonomous Agent", run_type="chain")
-	async def run_agent_graph() -> dict:
-		return await compiled_graph.ainvoke(
-			{
-				"pending_tickets": [],
-				"current_ticket": None,
-				"current_decision": None,
-				"processing_result": None,
-				"ticket_summaries": [],
-				"eligible_ticket_count": 0,
-				"summary": "",
+		ticket_trace = traceable(
+			name=str(ticket["key"]),
+			run_type="chain",
+			metadata={
+				"agent_id": agent_id or "devops-support-agent",
+				"environment": agent_environment or "local",
+				"ticket_key": str(ticket["key"]),
 			},
-			config={
-				"metadata": {
-					"agent_id": agent_id or "devops-support-agent",
-					"environment": agent_environment or "local",
-				},
-			},
-		)
+		)(run_ticket)
+		ticket_result = await ticket_trace(ticket)
+		ticket_summaries.extend(ticket_result.get("ticket_summaries", []))
+		eligible_ticket_count += ticket_result.get("eligible_ticket_count", 0)
 
-	result = await run_agent_graph()
+	@traceable(name="Finalize Summary", run_type="chain")
+	async def run_finalize_summary(summary_state: dict) -> dict[str, str]:
+		return finalize_summary(summary_state)
+
+	result = await run_finalize_summary(
+		{
+			"ticket_summaries": ticket_summaries,
+			"eligible_ticket_count": eligible_ticket_count,
+		}
+	)
 	print(result["summary"])
 	
 
