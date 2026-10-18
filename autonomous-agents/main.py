@@ -3,6 +3,7 @@ import os
 
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
+from langsmith import traceable
 from langgraph.graph import END, START, StateGraph
 
 from .agents.ticket_evaluatation.agent import evaluate_tickets
@@ -27,6 +28,10 @@ def validate_env_vars() -> None:
             raise SystemExit(f"Error: environment variable {var} is not set.")
 
 async def main() -> None:
+	agent_id = os.environ.pop("LANGSMITH_AGENT_ID", None)
+	agent_environment = os.environ.pop("LANGSMITH_AGENT_ENVIRONMENT", None)
+	if agent_id:
+		os.environ.setdefault("LANGSMITH_PROJECT", agent_id)
 	validate_env_vars()
 
 	mcp_client = MultiServerMCPClient(
@@ -64,7 +69,7 @@ async def main() -> None:
 				},
 			},
 			"aws": {
-				"type": "stdio",
+				"transport": "stdio",
 				"command": "uvx",
 				"args": [
 					"mcp-proxy-for-aws-cli@latest",
@@ -237,17 +242,29 @@ async def main() -> None:
 	graph.add_edge("summarize_current_ticket", "get_next_ticket")
 	graph.add_edge("finalize_summary", END)
 
-	result = await graph.compile().ainvoke(
-		{
-			"pending_tickets": [],
-			"current_ticket": None,
-			"current_decision": None,
-			"processing_result": None,
-			"ticket_summaries": [],
-			"eligible_ticket_count": 0,
-			"summary": "",
-		}
-	)
+	compiled_graph = graph.compile()
+
+	@traceable(name="DevOps Autonomous Agent", run_type="chain")
+	async def run_agent_graph() -> dict:
+		return await compiled_graph.ainvoke(
+			{
+				"pending_tickets": [],
+				"current_ticket": None,
+				"current_decision": None,
+				"processing_result": None,
+				"ticket_summaries": [],
+				"eligible_ticket_count": 0,
+				"summary": "",
+			},
+			config={
+				"metadata": {
+					"agent_id": agent_id or "devops-support-agent",
+					"environment": agent_environment or "local",
+				},
+			},
+		)
+
+	result = await run_agent_graph()
 	print(result["summary"])
 	
 
