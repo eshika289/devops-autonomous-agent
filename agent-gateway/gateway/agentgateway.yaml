@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+mcp:
+  port: 3000
+  prefixMode: never
+  policies:
+    mcpAuthentication:
+      mode: strict
+      issuer: http://localhost:7080/realms/devops-agent
+      audiences:
+        - agentgateway
+      jwks:
+        url: http://keycloak:8080/realms/devops-agent/protocol/openid-connect/certs
+      resourceMetadata:
+        resource: http://localhost:3000/mcp
+        scopesSupported:
+          - openid
+        bearerMethodsSupported:
+          - header
+    mcpAuthorization:
+      rules:
+        - allow: >-
+            "ticket-worker" in jwt.realm_access.roles &&
+            mcp.tool.target == "jira" &&
+            mcp.tool.name in ["getOpenStories", "addComment", "moveStoryToInProgress"]
+        - allow: >-
+            "ticket-worker" in jwt.realm_access.roles &&
+            mcp.tool.target == "jenkins" &&
+            mcp.tool.name in ["getCurrentUser", "getJobsInFolder", "getFolders", "getLastBuildMetadata", "getConsoleText", "getJobConfig"]
+        - allow: >-
+            "ticket-triage" in jwt.realm_access.roles &&
+            mcp.tool.target == "jira" &&
+            mcp.tool.name == "getOpenStories"
+        - allow: >-
+            "ticket-triage" in jwt.realm_access.roles &&
+            mcp.tool.target == "jenkins" &&
+            mcp.tool.name in ["getJobsInFolder", "getFolders", "getLastBuildMetadata"]
+    mcpGuardrails:
+      processors:
+        - kind: expression
+          methods:
+            tools/call: request
+          condition: >-
+            mcp.params.name in ["getJobsInFolder", "getFolders"] &&
+            (
+              !has(mcp.params.arguments) ||
+              !has(mcp.params.arguments.folder_path) ||
+              !(mcp.params.arguments.folder_path.split("/").all(s, s != "" && s != "." && s != ".." && !s.contains("\\"))) ||
+              !has(jwt.realm_access.roles) ||
+              !("jenkins-" + mcp.params.arguments.folder_path.split("/")[0] in jwt.realm_access.roles)
+            )
+          reject: "Jenkins folder is outside this agent's assigned scope"
+        - kind: expression
+          methods:
+            tools/call: request
+          condition: >-
+            mcp.params.name in ["getLastBuildMetadata", "getConsoleText", "getJobConfig"] &&
+            (
+              !has(mcp.params.arguments) ||
+              !has(mcp.params.arguments.job_path) ||
+              !(mcp.params.arguments.job_path.split("/").all(s, s != "" && s != "." && s != ".." && !s.contains("\\"))) ||
+              !has(jwt.realm_access.roles) ||
+              !("jenkins-" + mcp.params.arguments.job_path.split("/")[0] in jwt.realm_access.roles)
+            )
+          reject: "Jenkins job is outside this agent's assigned scope"
+  targets:
+    - name: jenkins
+      mcp:
+        host: http://jenkins-mcp:8000/mcp
+    - name: jira
+      mcp:
+        host: http://jira-mcp:8000/mcp

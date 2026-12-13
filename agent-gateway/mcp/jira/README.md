@@ -1,12 +1,12 @@
-The Jira MCP server is available through the gateway at
-`http://localhost:3000/mcp/jira`. It uses the scoped Atlassian API token
-configured on the server; MCP clients do not need to provide a bearer token.
+The Jira MCP server is available through Agentgateway at
+`http://localhost:3000/mcp`. Clients authenticate to Agentgateway with a
+Keycloak access token; the scoped Atlassian API token stays server-side.
 
-Set `JIRA_API_TOKEN` and `JIRA_USEREMAIL` in `mcp_servers/.env`, then start the
+Set `JIRA_API_TOKEN` and `JIRA_USEREMAIL` in `agent-gateway/.env`, then start the
 stack from the repository root:
 
 ```sh
-docker compose -f mcp_servers/docker-compose.yml up --build
+docker compose --env-file agent-gateway/.env -f agent-gateway/docker-compose.yml up -d --build
 ```
 
 The cloud ID and project key default to this demo site and `DS`. The optional

@@ -1,0 +1,50 @@
+name: agent-gateway
+
+services:
+  agentgateway:
+    image: cr.agentgateway.dev/agentgateway:v1.8.1
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./gateway/agentgateway.yaml:/agentgateway.yaml:ro
+    environment:
+      SESSION_KEY: ${MCP_SESSION_KEY:?Set MCP_SESSION_KEY in agent-gateway/.env}
+    command: ["-f", "/agentgateway.yaml"]
+    restart: unless-stopped
+    depends_on:
+      - jenkins-mcp
+      - jira-mcp
+      - keycloak
+
+  jenkins-mcp:
+    build:
+      context: ./mcp
+      dockerfile: jenkins/Dockerfile
+    environment:
+      JENKINS_URL: http://host.docker.internal:8080
+      JENKINS_USER: ${JENKINS_USER:-}
+      JENKINS_TOKEN: ${JENKINS_TOKEN:-}
+
+  jira-mcp:
+    build:
+      context: ./mcp
+      dockerfile: jira/Dockerfile
+    environment:
+      JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
+      JIRA_USEREMAIL: ${JIRA_USEREMAIL:-}
+      JIRA_CLOUD_ID: ${JIRA_CLOUD_ID:-}
+      JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY:-}
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "127.0.0.1:7080:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in agent-gateway/.env}
+      KC_HOSTNAME: http://localhost:7080
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ./idp/keycloak/realm-import:/opt/keycloak/data/import:ro
+    restart: unless-stopped
