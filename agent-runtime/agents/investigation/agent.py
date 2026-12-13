@@ -1,31 +1,12 @@
 import json
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel, Field
-
 from ...utils import load_system_prompt
 
 MAX_RESOLUTION_TOOL_CALLS = 20
-
-
-class ResolutionAssessment(BaseModel):
-	resolution_status: Literal["resolved", "unable to resolve"]
-	problem_identified: bool = Field(
-		description="Whether evidence established the underlying problem"
-	)
-	solution_next_steps: list[str] = Field(
-		description="Concrete solution steps or remaining developer actions"
-	)
-	pull_request_required: bool = Field(
-		description="Whether resolving this problem requires a repository code/configuration change"
-	)
-	rationale: str = Field(description="Evidence supporting the resolution status")
-	resolution_summary: str = Field(
-		description="Concise summary of actions taken or why the issue remains unresolved"
-	)
 
 
 def _message_text(content: Any) -> str:
@@ -77,7 +58,7 @@ def _build_reference(build_url: str) -> tuple[str, int] | None:
 	return "/".join(job_names), build_number
 
 
-async def begin_ticket_processing(
+async def investigate_ticket(
 	tools: dict[str, dict[str, Any]],
 	ticket: dict,
 	decision: dict,
@@ -85,11 +66,8 @@ async def begin_ticket_processing(
 ) -> dict[str, Any]:
 	jira_tools = tools.get("jira", {})
 	move_to_in_progress = jira_tools.get("moveStoryToInProgress")
-	add_comment = jira_tools.get("addComment")
-	if move_to_in_progress is None or add_comment is None:
-		raise ValueError(
-			"Ticket processing requires Jira moveStoryToInProgress and addComment tools."
-		)
+	if move_to_in_progress is None:
+		raise ValueError("Ticket processing requires Jira moveStoryToInProgress.")
 
 	issue_key = ticket.get("key")
 	if not issue_key:
@@ -111,7 +89,7 @@ async def begin_ticket_processing(
 	processing_result = await move_to_in_progress.ainvoke({"issue_key": issue_key})
 
 	model_messages = [
-		SystemMessage(content=load_system_prompt("ticket_processing.md")),
+		SystemMessage(content=load_system_prompt("investigation")),
 		HumanMessage(
 			content=(
 				"Investigate this eligible Jira ticket using any relevant tools available from the connected MCP servers. "
@@ -234,112 +212,12 @@ async def begin_ticket_processing(
 		if tool_calls_used >= MAX_RESOLUTION_TOOL_CALLS or resource_not_found or access_denied:
 			break
 
-	assessment_model = model.with_structured_output(ResolutionAssessment)
-	assessment_input = {
-		"ticket": ticket,
-		"jira_processing_result": processing_result,
+	return {
+		"agent_last_response": _message_text(last_response.content) if last_response else "",
 		"resolution_tool_calls_used": tool_calls_used,
 		"maximum_resolution_tool_calls": MAX_RESOLUTION_TOOL_CALLS,
 		"resource_not_found": resource_not_found,
 		"access_denied": access_denied,
 		"tool_results": tool_results,
-		"agent_last_response": _message_text(last_response.content) if last_response else "",
-	}
-	assessment = await assessment_model.ainvoke(
-		[
-			SystemMessage(
-				content=(
-					"Assess whether the ticket is resolved based only on the supplied evidence. "
-					"A resolved outcome requires a confirmed problem and concrete solution/next steps. "
-					"For AWS tickets, investigation is read-only: do not claim infrastructure was "
-					"changed. If the requested outcome requires an AWS change, report unable to resolve "
-					"and state the safe, concrete remediation steps for an authorized operator. "
-					"When a repository code or configuration change is relevant, a successful "
-					"create_pull_request result is also required; set pull_request_required=true. "
-					"Use 'resolved' only when all required evidence is present. "
-					f"Otherwise use 'unable to resolve', including when the configured limit of "
-					f"{MAX_RESOLUTION_TOOL_CALLS} tool calls was exhausted without confirmation."
-				)
-			),
-			HumanMessage(content=json.dumps(assessment_input, ensure_ascii=False, default=str)),
-		]
-	)
-	assessment_data = assessment if isinstance(assessment, dict) else assessment.model_dump()
-	pull_request_url = _created_pull_request_url(tool_results)
-	if any(
-		item.get("tool") in {"push_files", "create_or_update_file", "create_pull_request"}
-		for item in tool_results
-	):
-		assessment_data["pull_request_required"] = True
-	if (
-		assessment_data["resolution_status"] == "resolved"
-		and not assessment_data["problem_identified"]
-	):
-		assessment_data["resolution_status"] = "unable to resolve"
-		assessment_data["rationale"] += " The underlying problem was not confirmed by the evidence."
-	if (
-		assessment_data["resolution_status"] == "resolved"
-		and not assessment_data["solution_next_steps"]
-	):
-		assessment_data["resolution_status"] = "unable to resolve"
-		assessment_data["rationale"] += " No concrete solution or next steps were drafted."
-	if assessment_data["pull_request_required"] and not pull_request_url:
-		assessment_data["resolution_status"] = "unable to resolve"
-		assessment_data["rationale"] += (
-			" A repository change is relevant, but no successfully created pull request "
-			"was returned by GitHub."
-		)
-	if resource_not_found or access_denied:
-		assessment_data["resolution_status"] = "unable to resolve"
-		if resource_not_found:
-			assessment_data["rationale"] += (
-				" A required MCP resource returned 404, so resolution was not verified."
-			)
-		if access_denied:
-			assessment_data["rationale"] += (
-				" An MCP server denied access or scope, so resolution was not verified."
-			)
-
-	comment = (
-		f"DevOps Autonomous Agent resolution status: {assessment_data['resolution_status']}\n\n"
-		f"{assessment_data['resolution_summary']}\n\n"
-		f"Problem identified: {assessment_data['problem_identified']}\n"
-		"Solution/next steps: "
-		f"{' ; '.join(assessment_data['solution_next_steps'])}\n"
-		f"Rationale: {assessment_data['rationale']}\n"
-		f"Pull request: {pull_request_url or 'not created / not required'}\n"
-		f"Resolution MCP tool calls used: {tool_calls_used}/{MAX_RESOLUTION_TOOL_CALLS}."
-	)
-	comment_result = await add_comment.ainvoke(
-		{"issue_key": issue_key, "comment": comment}
-	)
-
-	return {
-		**assessment_data,
-		"resolution_tool_calls_used": tool_calls_used,
-		"maximum_resolution_tool_calls": MAX_RESOLUTION_TOOL_CALLS,
-		"tool_results": tool_results,
-		"pull_request_url": pull_request_url,
 		"jira_processing_result": processing_result,
-		"jira_comment_result": comment_result,
 	}
-
-
-def _created_pull_request_url(tool_results: list[dict]) -> str | None:
-	for tool_result in tool_results:
-		if tool_result.get("tool") != "create_pull_request":
-			continue
-		result = tool_result.get("result")
-		if isinstance(result, dict):
-			url = (
-				result.get("html_url")
-				or result.get("pull_request_url")
-				or result.get("url")
-			)
-			if url:
-				return str(url)
-			if result.get("number"):
-				return f"Pull request #{result['number']}"
-		if isinstance(result, str) and "github.com" in result:
-			return result.strip()
-	return None

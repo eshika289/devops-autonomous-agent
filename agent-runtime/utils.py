@@ -4,11 +4,16 @@ from typing import Any
 ALL_TOOLS = "ALL_TOOLS"
 
 
-def load_system_prompt(prompt_name: str) -> str:
+def load_system_prompt(agent_name: str) -> str:
     '''
-    Loads a system prompt from the system_prompts directory.
+    Loads an agent's system prompt from its agent directory.
     '''
-    prompt_path = Path(__file__).resolve().parent / "system_prompts" / prompt_name
+    prompt_path = (
+        Path(__file__).resolve().parent
+        / "agents"
+        / agent_name
+        / "system_prompt.md"
+    )
     return prompt_path.read_text(encoding="utf-8")
 
 def validate_required_tools(
