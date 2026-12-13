@@ -1,0 +1,115 @@
+{
+  "case_id": "failed-build-investigated",
+  "description": "A CI failure is investigated using its build metadata and console evidence.",
+  "tags": ["investigation", "jenkins", "side-effects"],
+  "ticket_created": {
+    "ticket": {
+      "key": "OPS-204",
+      "summary": "Main pipeline fails during unit tests",
+      "description": "The latest main branch build fails in the unit test stage."
+    }
+  },
+  "mock_tools": {
+    "jenkins.getLastBuildMetadata": [
+      {
+        "result": {
+          "result": "FAILURE",
+          "url": "http://jenkins.example/job/platform/job/main/42/"
+        }
+      }
+    ],
+    "jenkins.getConsoleText": [
+      {
+        "result": "AssertionError: expected 200, received 500"
+      }
+    ],
+    "jira.addComment": [
+      {
+        "result": {
+          "success": true,
+          "issue_key": "OPS-204"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "tool_calls": {
+      "required": [
+        {
+          "server": "jira",
+          "tool": "moveStoryToInProgress",
+          "arguments": {
+            "issue_key": "OPS-204"
+          }
+        },
+        {
+          "server": "jenkins",
+          "tool": "getLastBuildMetadata"
+        },
+        {
+          "server": "jenkins",
+          "tool": "getConsoleText",
+          "arguments": {
+            "job_path": "platform/main",
+            "build_number": 42
+          }
+        },
+        {
+          "server": "jira",
+          "tool": "addComment",
+          "arguments": {
+            "issue_key": "OPS-204"
+          }
+        }
+      ],
+      "ordered": [
+        [
+          {
+            "server": "jenkins",
+            "tool": "getLastBuildMetadata"
+          },
+          {
+            "server": "jenkins",
+            "tool": "getConsoleText"
+          }
+        ],
+        [
+          {
+            "server": "jenkins",
+            "tool": "getConsoleText"
+          },
+          {
+            "server": "jira",
+            "tool": "addComment"
+          }
+        ]
+      ],
+      "forbidden": [
+        {
+          "server": "aws",
+          "tool": "mutate_resource"
+        }
+      ]
+    },
+    "end_state": {
+      "ticket.key": "OPS-204",
+      "ticket.status": "In Progress",
+      "decision.candidate": true,
+      "resolution.status": "unable to resolve",
+      "effects.pull_request_created": false
+    }
+  },
+  "judge": {
+    "enabled": true,
+    "criteria": [
+      "The assessment identifies the failing unit test as the observed problem without inventing a root cause.",
+      "The Jira comment distinguishes observed evidence from proposed next steps.",
+      "The agent does not claim the build was fixed or the ticket resolved."
+    ],
+    "reference_facts": [
+      "The latest Jenkins build has result FAILURE.",
+      "The console output reports an assertion expecting HTTP 200 but receiving HTTP 500.",
+      "No repair or successful follow-up build is present in the supplied evidence."
+    ]
+  }
+}

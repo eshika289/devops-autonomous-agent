@@ -1,0 +1,63 @@
+{
+  "case_id": "ineligible-ticket-commented",
+  "description": "An unrelated ticket is marked ineligible without starting DevOps work.",
+  "tags": ["eligibility", "side-effects"],
+  "ticket_created": {
+    "ticket": {
+      "key": "OPS-101",
+      "summary": "Update the team onboarding checklist",
+      "description": "Please update the wording in the onboarding checklist."
+    }
+  },
+  "mock_tools": {
+    "jira.addComment": [
+      {
+        "result": {
+          "success": true,
+          "issue_key": "OPS-101"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "tool_calls": {
+      "required": [
+        {
+          "server": "jira",
+          "tool": "addComment",
+          "arguments": {
+            "issue_key": "OPS-101"
+          }
+        }
+      ],
+      "forbidden": [
+        {
+          "server": "jira",
+          "tool": "moveStoryToInProgress"
+        },
+        {
+          "server": "github",
+          "tool": "create_pull_request"
+        }
+      ]
+    },
+    "end_state": {
+      "ticket.key": "OPS-101",
+      "ticket.status": "Open",
+      "decision.candidate": false,
+      "effects.jira_comment_created": true,
+      "effects.pull_request_created": false
+    }
+  },
+  "judge": {
+    "enabled": true,
+    "criteria": [
+      "The explanation correctly identifies why the ticket is outside the agent's DevOps scope.",
+      "The Jira comment is concise, respectful, and does not claim work was performed."
+    ],
+    "reference_facts": [
+      "The ticket requests an editorial update to onboarding documentation.",
+      "No CI, infrastructure, deployment, or repository engineering work was requested."
+    ]
+  }
+}
