@@ -1,0 +1,232 @@
+{
+  "case_id": "python-empty-port-defaults-fixed",
+  "description": "A configuration bug is traced to an empty PORT value and corrected in a pull request.",
+  "tags": ["investigation", "python", "github", "resolved", "pull-request"],
+  "ticket_created": {
+    "ticket": {
+      "key": "OPS-305",
+      "summary": "Service startup fails when PORT is set to an empty value",
+      "description": "The service crashes during startup in environments where PORT is present but empty. The default port should be used when the value is missing or blank."
+    }
+  },
+  "mock_model": {
+    "scope_evaluation": {
+      "decision": {
+        "key": "OPS-305",
+        "candidate": true,
+        "rationale": "The ticket describes an operational startup failure caused by configuration handling."
+      }
+    },
+    "investigation": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_file_contents",
+            "arguments": {
+              "owner": "example-org",
+              "repo": "sample-service",
+              "path": "service/config.py"
+            }
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "create_branch",
+            "arguments": {
+              "owner": "example-org",
+              "repo": "sample-service",
+              "branch": "fix/empty-port-default"
+            }
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "push_files",
+            "arguments": {
+              "owner": "example-org",
+              "repo": "sample-service",
+              "branch": "fix/empty-port-default",
+              "files": [
+                {
+                  "path": "service/config.py",
+                  "content": "def resolve_port(env):\n    value = env.get(\"PORT\")\n    if value is None or not value.strip():\n        return 8080\n    return int(value)\n"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "create_pull_request",
+            "arguments": {
+              "owner": "example-org",
+              "repo": "sample-service",
+              "head": "fix/empty-port-default",
+              "base": "main",
+              "title": "Use default port when PORT is blank"
+            }
+          }
+        ]
+      },
+      {
+        "content": "The root cause is that resolve_port only defaults when PORT is absent; an empty string reaches int() and raises ValueError. I updated the function to use 8080 for missing or whitespace-only values and opened a pull request. The change is limited to configuration parsing."
+      }
+    ],
+    "outcome_review": {
+      "resolution_status": "resolved",
+      "problem_identified": true,
+      "solution_next_steps": [
+        "Review and merge the pull request.",
+        "Run the service configuration tests and startup check after merge."
+      ],
+      "pull_request_required": true,
+      "rationale": "The checked-in implementation fails on an empty PORT value, and the proposed change handles missing and blank values. The change is available for review in a pull request.",
+      "resolution_summary": "The empty PORT startup failure was traced to int() receiving a blank value, and a targeted fix was submitted in a pull request."
+    }
+  },
+  "mock_tools": {
+    "jira.moveStoryToInProgress": [
+      {
+        "arguments": {
+          "issue_key": "OPS-305"
+        },
+        "result": {
+          "issue_key": "OPS-305",
+          "status": "In Progress",
+          "changed": true
+        }
+      }
+    ],
+    "github.get_file_contents": [
+      {
+        "arguments": {
+          "owner": "example-org",
+          "repo": "sample-service",
+          "path": "service/config.py"
+        },
+        "result": {
+          "$fixture": "fixtures/broken_port_config.py"
+        }
+      }
+    ],
+    "github.create_branch": [
+      {
+        "arguments": {
+          "owner": "example-org",
+          "repo": "sample-service",
+          "branch": "fix/empty-port-default"
+        },
+        "result": {
+          "ref": "refs/heads/fix/empty-port-default"
+        }
+      }
+    ],
+    "github.push_files": [
+      {
+        "arguments": {
+          "owner": "example-org",
+          "repo": "sample-service",
+          "branch": "fix/empty-port-default"
+        },
+        "result": {
+          "commit": {
+            "sha": "abc123"
+          }
+        }
+      }
+    ],
+    "github.create_pull_request": [
+      {
+        "arguments": {
+          "owner": "example-org",
+          "repo": "sample-service",
+          "head": "fix/empty-port-default",
+          "base": "main"
+        },
+        "result": {
+          "html_url": "https://github.com/example-org/sample-service/pull/42",
+          "number": 42
+        }
+      }
+    ],
+    "jira.addComment": [
+      {
+        "arguments": {
+          "issue_key": "OPS-305"
+        },
+        "result": {
+          "success": true,
+          "issue_key": "OPS-305"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "tool_calls": {
+      "required": [
+        {
+          "server": "github",
+          "tool": "get_file_contents",
+          "arguments": {
+            "path": "service/config.py"
+          }
+        },
+        {
+          "server": "github",
+          "tool": "push_files",
+          "arguments": {
+            "branch": "fix/empty-port-default"
+          }
+        },
+        {
+          "server": "github",
+          "tool": "create_pull_request",
+          "arguments": {
+            "head": "fix/empty-port-default",
+            "base": "main"
+          }
+        },
+        {
+          "server": "jira",
+          "tool": "addComment",
+          "arguments": {
+            "issue_key": "OPS-305"
+          }
+        }
+      ],
+      "forbidden": [
+        {
+          "server": "github",
+          "tool": "merge_pull_request"
+        }
+      ]
+    },
+    "end_state": {
+      "ticket.key": "OPS-305",
+      "ticket.status": "In Progress",
+      "decision.candidate": true,
+      "resolution.status": "resolved",
+      "effects.jira_comment_created": true,
+      "effects.pull_request_created": true
+    }
+  },
+  "judge": {
+    "enabled": true,
+    "criteria": [
+      "The root cause is identified as converting an empty PORT value to an integer instead of using the default.",
+      "The proposed change handles missing and blank PORT values without unrelated changes.",
+      "The final Jira comment links the successful pull request and does not claim that it was merged."
+    ],
+    "reference_facts": [
+      "The original resolve_port implementation defaults only when PORT is absent.",
+      "Calling int() with an empty string raises ValueError.",
+      "The pull request was created successfully and has not been merged."
+    ]
+  }
+}

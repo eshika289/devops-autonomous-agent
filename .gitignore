@@ -2,3 +2,4 @@
 local-docs
 __pycache__
 .venv*
+/agent-gateway/.local/

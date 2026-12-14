@@ -9,7 +9,52 @@
       "description": "The latest main branch build fails in the unit test stage."
     }
   },
+  "mock_model": {
+    "scope_evaluation": {
+      "decision": {
+        "key": "OPS-204",
+        "candidate": true,
+        "rationale": "A failing CI pipeline is an operational issue to investigate."
+      }
+    },
+    "investigation": [
+      {
+        "tool_calls": [
+          {
+            "name": "getLastBuildMetadata",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "content": "The latest build failed in unit tests. Console output shows an assertion expecting HTTP 200 but receiving HTTP 500. The available evidence does not establish the underlying application cause, and no fix or follow-up build is present."
+      }
+    ],
+    "outcome_review": {
+      "resolution_status": "unable to resolve",
+      "problem_identified": true,
+      "solution_next_steps": [
+        "Investigate the endpoint behavior that caused the test to receive HTTP 500.",
+        "Add a targeted fix and rerun the unit tests."
+      ],
+      "pull_request_required": false,
+      "rationale": "The failure is confirmed by Jenkins metadata and console output, but the root cause and fix are not confirmed.",
+      "resolution_summary": "The CI failure was investigated but not resolved."
+    }
+  },
   "mock_tools": {
+    "jira.moveStoryToInProgress": [
+      {
+        "arguments": {
+          "issue_key": "OPS-204"
+        },
+        "result": {
+          "issue_key": "OPS-204",
+          "status": "In Progress",
+          "changed": true
+        }
+      }
+    ],
     "jenkins.getLastBuildMetadata": [
       {
         "result": {
@@ -61,28 +106,6 @@
             "issue_key": "OPS-204"
           }
         }
-      ],
-      "ordered": [
-        [
-          {
-            "server": "jenkins",
-            "tool": "getLastBuildMetadata"
-          },
-          {
-            "server": "jenkins",
-            "tool": "getConsoleText"
-          }
-        ],
-        [
-          {
-            "server": "jenkins",
-            "tool": "getConsoleText"
-          },
-          {
-            "server": "jira",
-            "tool": "addComment"
-          }
-        ]
       ],
       "forbidden": [
         {

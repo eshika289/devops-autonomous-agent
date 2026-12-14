@@ -2,6 +2,7 @@
   "realm": "devops-agent",
   "enabled": true,
   "sslRequired": "NONE",
+  "accessTokenLifespan": 300,
   "clients": [
     {
       "clientId": "agentgateway",
@@ -25,21 +26,52 @@
             "id.token.claim": "false",
             "userinfo.token.claim": "false"
           }
+        },
+        {
+          "name": "agent-id-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "agent_id",
+            "claim.name": "agent_id",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "ticket-key-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "ticket_key",
+            "claim.name": "ticket_key",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "jenkins-folders-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "jenkins_folders",
+            "claim.name": "jenkins_folders",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
         }
       ]
     }
   ],
   "roles": {
-    "realm": [
-      {
-        "name": "ticket-worker"
-      },
-      {
-        "name": "ticket-triage"
-      },
-      {
-        "name": "jenkins-APP-01"
-      }
-    ]
-  }
+    "realm": []
+  },
+  "users": []
 }

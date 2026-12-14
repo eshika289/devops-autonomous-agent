@@ -99,6 +99,39 @@ def get_open_stories() -> list[dict]:
             return stories
 
 
+@mcp.tool(name="getIssue")
+def get_issue(issue_key: str) -> dict:
+    """Get one Jira issue's key, labels, summary, description, status, and comments."""
+    issue = jira_request(
+        "GET",
+        f"/issue/{_issue_key(issue_key)}",
+        params={"fields": "summary,description,status,comment,labels"},
+    )
+    fields = issue.get("fields", {})
+    comment_data = fields.get("comment")
+    comments = (
+        comment_data.get("comments", [])
+        if isinstance(comment_data, dict)
+        else []
+    )
+    status_data = fields.get("status")
+    return {
+        "key": issue.get("key"),
+        "labels": fields.get("labels", []),
+        "summary": fields.get("summary"),
+        "description": adf_to_text(fields.get("description") or {}).strip(),
+        "status": status_data.get("name") if isinstance(status_data, dict) else None,
+        "comments": [
+            {
+                "author": comment.get("author", {}).get("displayName"),
+                "body": adf_to_text(comment.get("body") or {}).strip(),
+                "created": comment.get("created"),
+            }
+            for comment in comments
+        ],
+    }
+
+
 @mcp.tool(name="addComment")
 def add_comment(issue_key: str, comment: str) -> dict:
     """Add a comment to a Jira issue."""

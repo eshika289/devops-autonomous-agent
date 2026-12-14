@@ -1,14 +1,36 @@
 # Agent evaluations
 
-Golden-truth cases describe one ticket-created event and the expected behavior of one complete ticket lifecycle. Keep cases independent of live Jira, Jenkins, GitHub, and AWS accounts; the `mock_tools` section is intended for a scripted MCP test adapter.
+Golden-truth cases describe one ticket-created event and the expected behavior
+of one complete ticket lifecycle. Keep cases independent of live Jira, Jenkins,
+GitHub, and AWS accounts; `mock_tools` and `mock_model` provide scripted
+responses for deterministic runs.
+
+## Golden-truth organization
+
+Cases are grouped by outcome:
+
+- `golden_truth/out_of_scope/`: tickets that should be declined without starting
+  investigation.
+- `golden_truth/unresolved/`: in-scope tickets where evidence is gathered but
+  the issue cannot safely be resolved.
+- `golden_truth/resolved_with_pr/`: issues with a confirmed root cause and a
+  relevant repository fix submitted as a pull request.
+
+Keep case-specific supporting files next to their case, commonly under a
+`fixtures/` subdirectory. A mock tool result can load a text fixture with
+`{"$fixture": "fixtures/broken_port_config.py"}`. Fixture paths are resolved
+relative to the case file and may not escape that case's directory. The runner
+discovers JSON cases recursively, so new outcome folders are picked up
+automatically.
 
 ## Case format
 
-Each JSON file in `golden_truth/` contains:
+Each JSON case file under `golden_truth/` contains:
 
 - `case_id`, `description`, and `tags` for identification and filtering.
 - `ticket_created.ticket` as the event payload for the single-ticket run.
 - `mock_tools` keyed by `server.tool`, with each tool's response sequence under `result`.
+- `mock_model` with scripted scope, investigation, and outcome-review model responses.
 - `expect.tool_calls` with `required`, `forbidden`, `ordered`, or `exact` checks.
 - `expect.end_state` with expected values addressed by dotted paths in the runner's returned state.
 - Optional `judge` criteria and reference facts for a separate semantic evaluation pass.
@@ -35,12 +57,60 @@ The runner should return a normalized result with this shape:
 
 `output` is for the optional judge; deterministic checks must use `tool_calls` and `end_state` rather than generated text. Judge criteria should name semantic properties and include relevant facts, not prescribe exact wording.
 
-## Local checks
+## Run the agent evaluations
 
-Validate the fixture files and assertion helpers without credentials:
+By default, the runner executes the real LangGraph workflow with scripted model
+responses and mocked MCP tools. This verifies routing, tool usage, evidence
+handling, final Jira comments, and the normalized end state without calling
+live services. LangSmith tracing is disabled for eval runs.
 
 ```sh
-python3 -m unittest discover -s evals -p 'test_*.py'
+./.venv/bin/python -m evals.run
 ```
 
-The agent runner and scripted MCP adapter are intentionally not wired yet: the per-ticket execution interface is being redesigned. Keep fixture shape stable while that boundary settles, then connect a runner that injects mocks and returns the normalized result above. The LLM judge should be an opt-in command separate from deterministic tests.
+Run a single case or print normalized results:
+
+```sh
+./.venv/bin/python -m evals.run --case failed-build-investigated
+./.venv/bin/python -m evals.run --json
+```
+
+To evaluate live models while keeping all MCP tools mocked, set
+`OPENAI_API_KEY` and pass one or more model names. Repeat `--model` to compare
+models against the same cases; reports include the model name:
+
+```sh
+OPENAI_API_KEY=... ./.venv/bin/python -m evals.run \
+  --model gpt-4.1 --model gpt-4o-mini
+```
+
+For an OpenAI-compatible endpoint, also set `OPENAI_BASE_URL`. Live model runs
+can make different tool calls and produce different text, so they may fail a
+case's deterministic expectations even when the response is useful. These runs
+do not call live Jira, GitHub, Jenkins, or AWS services. Configured `mock_tools`
+responses are used, and unconfigured gateway tools return a recorded no-op
+error. Live runs call the configured model API and may incur costs; the case's
+`mock_model` responses are bypassed.
+
+Run the optional semantic judge against the output with `OPENAI_API_KEY` set
+(this makes model API calls and may incur costs):
+
+```sh
+OPENAI_API_KEY=... ./.venv/bin/python -m evals.run \
+  --model gpt-4.1 --model gpt-4o-mini --judge
+```
+
+Use `--judge-model` to choose a judge model independently. Without `--model`,
+the agent itself uses scripted responses and the optional judge still uses a
+live model.
+
+Unit tests are kept separately in `tests/`; run them from the repository root
+with:
+
+```sh
+./.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
+```
+
+When adding a case, provide `mock_model` responses for the stages exercised and
+script every required MCP response under `mock_tools`. Keep network access and
+real credentials out of deterministic golden-truth runs.

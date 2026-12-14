@@ -9,6 +9,17 @@
       "description": "Please update the wording in the onboarding checklist."
     }
   },
+  "mock_model": {
+    "scope_evaluation": {
+      "decision": {
+        "key": "OPS-101",
+        "candidate": false,
+        "rationale": "The ticket asks for an editorial update, not DevOps investigation."
+      }
+    },
+    "investigation": [],
+    "outcome_review": null
+  },
   "mock_tools": {
     "jira.addComment": [
       {

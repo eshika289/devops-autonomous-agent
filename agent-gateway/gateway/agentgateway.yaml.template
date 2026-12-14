@@ -1,4 +1,14 @@
 # yaml-language-server: $schema=https://agentgateway.dev/schema/config
+llm:
+  policies:
+    jwtAuth:
+      issuer: http://localhost:7080/realms/devops-agent
+      audiences:
+        - agentgateway
+      jwks:
+        url: http://keycloak:8080/realms/devops-agent/protocol/openid-connect/certs
+  models:
+# AGENT_MODEL_POLICIES
 mcp:
   port: 3000
   prefixMode: never
@@ -17,25 +27,21 @@ mcp:
         bearerMethodsSupported:
           - header
     mcpAuthorization:
-      rules:
-        - allow: >-
-            "ticket-worker" in jwt.realm_access.roles &&
-            mcp.tool.target == "jira" &&
-            mcp.tool.name in ["getOpenStories", "addComment", "moveStoryToInProgress"]
-        - allow: >-
-            "ticket-worker" in jwt.realm_access.roles &&
-            mcp.tool.target == "jenkins" &&
-            mcp.tool.name in ["getCurrentUser", "getJobsInFolder", "getFolders", "getLastBuildMetadata", "getConsoleText", "getJobConfig"]
-        - allow: >-
-            "ticket-triage" in jwt.realm_access.roles &&
-            mcp.tool.target == "jira" &&
-            mcp.tool.name == "getOpenStories"
-        - allow: >-
-            "ticket-triage" in jwt.realm_access.roles &&
-            mcp.tool.target == "jenkins" &&
-            mcp.tool.name in ["getJobsInFolder", "getFolders", "getLastBuildMetadata"]
+# AGENT_TOOL_POLICIES
     mcpGuardrails:
       processors:
+        - kind: expression
+          methods:
+            tools/call: request
+          condition: >-
+            mcp.params.name in ["getIssue", "addComment", "moveStoryToInProgress"] &&
+            (
+              !has(mcp.params.arguments) ||
+              !has(mcp.params.arguments.issue_key) ||
+              !has(jwt.ticket_key) ||
+              mcp.params.arguments.issue_key != jwt.ticket_key
+            )
+          reject: "Ticket access is outside this agent session's assigned issue"
         - kind: expression
           methods:
             tools/call: request
@@ -69,3 +75,36 @@ mcp:
     - name: jira
       mcp:
         host: http://jira-mcp:8000/mcp
+    - name: github
+      mcp:
+        host: https://api.githubcopilot.com/mcp/
+      policies:
+        backendAuth:
+          key:
+            value: "$GITHUB_PERSONAL_ACCESS_TOKEN"
+    - name: aws
+      mcp:
+        host: https://aws-mcp.us-east-1.api.aws/mcp
+      policies:
+        backendAuth:
+          aws:
+            region: us-east-1
+            serviceName: aws-mcp
+        transformations:
+          request:
+            body: |
+              request.method == "POST" && request.body != "" ?
+                json(request.body).with(body,
+                  body.method == "tools/call" ?
+                    body.merge({
+                      "params": body.params.merge({
+                        "_meta": has(body.params._meta) ?
+                          body.params._meta.merge({"AWS_REGION": "us-east-1"}) :
+                          {"AWS_REGION": "us-east-1"}
+                      })
+                    })
+                    :
+                    body
+                )
+                :
+                request.body

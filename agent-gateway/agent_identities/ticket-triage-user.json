@@ -1,0 +1,19 @@
+{
+  "id": "ticket-triage-user",
+  "keycloak_username": "ticket-triage-user",
+  "role": "agent-triage-user",
+  "default_model": "openai/gpt-4.1",
+  "models": [
+    "openai/gpt-4.1"
+  ],
+  "tools": {
+    "jira": [
+      "getIssue"
+    ],
+    "jenkins": [
+      "getJobsInFolder",
+      "getFolders",
+      "getLastBuildMetadata"
+    ]
+  }
+}

@@ -1,6 +1,10 @@
+"""Tests for evaluation case loading, assertions, and mock tools."""
+
 import unittest
 import asyncio
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from evals.assertions import check_expectations
 from evals.cases import InvalidCaseError, load_case, validate_case
@@ -11,12 +15,12 @@ from evals.mocks import (
 )
 
 
-GOLDEN_TRUTH = Path(__file__).parent / "golden_truth"
+GOLDEN_TRUTH = Path(__file__).resolve().parents[1] / "evals" / "golden_truth"
 
 
 class CaseLoadingTests(unittest.TestCase):
 	def test_golden_truth_cases_validate(self):
-		case_paths = sorted(GOLDEN_TRUTH.glob("*.json"))
+		case_paths = sorted(GOLDEN_TRUTH.rglob("*.json"))
 		self.assertGreaterEqual(len(case_paths), 2)
 		for case_path in case_paths:
 			with self.subTest(case=case_path.name):
@@ -35,6 +39,42 @@ class CaseLoadingTests(unittest.TestCase):
 				},
 				source="broken.json",
 			)
+
+	def test_case_fixture_reference_loads_relative_text_file(self):
+		case_path = GOLDEN_TRUTH / "resolved_with_pr" / "python_empty_port_defaults.json"
+		case = load_case(case_path)
+		fixture = (
+			case["mock_tools"]["github.get_file_contents"][0]["result"]
+		)
+		self.assertIn("return int(value)", fixture)
+
+	def test_fixture_reference_cannot_escape_case_directory(self):
+		with TemporaryDirectory() as temporary_directory:
+			case_dir = Path(temporary_directory) / "case"
+			case_dir.mkdir()
+			case_path = case_dir / "case.json"
+			case_path.write_text(
+				json.dumps(
+					{
+						"case_id": "unsafe-fixture",
+						"description": "fixture path traversal is rejected",
+						"tags": [],
+						"ticket_created": {"ticket": {"key": "OPS-1"}},
+						"mock_model": {
+							"scope_evaluation": {},
+							"investigation": [],
+							"outcome_review": None,
+						},
+						"mock_tools": {
+							"test.tool": [{"result": {"$fixture": "../outside.py"}}]
+						},
+						"expect": {},
+					}
+				),
+				encoding="utf-8",
+			)
+			with self.assertRaisesRegex(InvalidCaseError, "fixture path escapes"):
+				load_case(case_path)
 
 
 class DeterministicAssertionTests(unittest.TestCase):

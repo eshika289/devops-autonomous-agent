@@ -16,14 +16,48 @@ def load_case(path: str | Path) -> dict[str, Any]:
 	except (OSError, json.JSONDecodeError) as error:
 		raise InvalidCaseError(f"{case_path}: {error}") from error
 	validate_case(case, source=str(case_path))
+	case_dir = case_path.parent.resolve()
+	case = _resolve_fixture_references(case, case_dir, str(case_path))
 	return case
+
+
+def _resolve_fixture_references(value: Any, case_dir: Path, source: str) -> Any:
+	if isinstance(value, dict):
+		if set(value) == {"$fixture"}:
+			fixture_reference = value["$fixture"]
+			if not isinstance(fixture_reference, str) or not fixture_reference:
+				_raise(source, "'$fixture' must be a non-empty relative path")
+			fixture_path = (case_dir / fixture_reference).resolve()
+			try:
+				fixture_path.relative_to(case_dir)
+			except ValueError:
+				_raise(source, f"fixture path escapes the case directory: {fixture_reference!r}")
+			try:
+				return fixture_path.read_text(encoding="utf-8")
+			except OSError as error:
+				_raise(source, f"cannot read fixture {fixture_reference!r}: {error}")
+		return {
+			key: _resolve_fixture_references(item, case_dir, source)
+			for key, item in value.items()
+		}
+	if isinstance(value, list):
+		return [_resolve_fixture_references(item, case_dir, source) for item in value]
+	return value
 
 
 def validate_case(case: Any, source: str = "case") -> None:
 	if not isinstance(case, dict):
 		_raise(source, "must be a JSON object")
 
-	for field in ("case_id", "description", "tags", "ticket_created", "mock_tools", "expect"):
+	for field in (
+		"case_id",
+		"description",
+		"tags",
+		"ticket_created",
+		"mock_tools",
+		"mock_model",
+		"expect",
+	):
 		if field not in case:
 			_raise(source, f"missing required field '{field}'")
 
@@ -49,6 +83,19 @@ def validate_case(case: Any, source: str = "case") -> None:
 			for response in responses
 		):
 			_raise(source, f"mock tool '{tool_key}' must map to response objects with 'result'")
+	mock_model = case["mock_model"]
+	if not isinstance(mock_model, dict):
+		_raise(source, "'mock_model' must be an object")
+	if not isinstance(mock_model.get("scope_evaluation"), dict):
+		_raise(source, "'mock_model.scope_evaluation' must be an object")
+	if not isinstance(mock_model.get("investigation"), list) or not all(
+		isinstance(response, dict) for response in mock_model["investigation"]
+	):
+		_raise(source, "'mock_model.investigation' must be an array of response objects")
+	if mock_model.get("outcome_review") is not None and not isinstance(
+		mock_model.get("outcome_review"), dict
+	):
+		_raise(source, "'mock_model.outcome_review' must be an object or null")
 
 	expect = case["expect"]
 	if not isinstance(expect, dict):

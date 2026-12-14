@@ -5,17 +5,13 @@ import os
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
 from langsmith import traceable
-from langgraph.graph import END, START, StateGraph
 
-from .agents.scope_evaluation.agent import evaluate_ticket_scope
-from .agents.outcome_review.agent import (
-	comment_out_of_scope_ticket,
-	review_outcome_and_comment,
-	previous_ineligibility_comment,
+from .utils import group_gateway_tools, validate_required_tools
+from .workflow import (
+	GATEWAY_TOOL_SERVER_MAPPING,
+	AGENT_TOOLS_MAPPING,
+	run_ticket_workflow,
 )
-from .agents.investigation.agent import investigate_ticket
-from .state import AgentState
-from .utils import ALL_TOOLS, validate_required_tools, get_tools
 
 
 def load_ticket_payload() -> dict:
@@ -63,6 +59,44 @@ def load_ticket_payload() -> dict:
 	return normalized_ticket
 
 
+def normalize_ticket(ticket: dict) -> dict:
+	fields = ticket.get("fields")
+	fields = fields if isinstance(fields, dict) else {}
+	key = ticket.get("key") or ticket.get("issue_key") or ticket.get("issueKey")
+	summary = ticket.get("summary") or ticket.get("title") or fields.get("summary")
+	if not key or not summary:
+		raise ValueError("Jira getIssue returned a ticket without its key or summary.")
+
+	normalized_ticket = {**ticket, "key": str(key), "summary": str(summary)}
+	for field in ("description", "status"):
+		if field not in normalized_ticket and field in fields:
+			normalized_ticket[field] = fields[field]
+	if isinstance(normalized_ticket.get("status"), dict):
+		normalized_ticket["status"] = normalized_ticket["status"].get("name")
+	return normalized_ticket
+
+
+def decode_jira_tool_result(result: object) -> dict:
+	if isinstance(result, list) and result and all(
+		isinstance(item, dict)
+		and item.get("type") == "text"
+		and isinstance(item.get("text"), str)
+		for item in result
+	):
+		try:
+			decoded = [json.loads(item["text"]) for item in result]
+		except json.JSONDecodeError as error:
+			raise ValueError("Jira getIssue returned invalid JSON text.") from error
+		if len(decoded) == 1 and isinstance(decoded[0], dict):
+			return decoded[0]
+		raise ValueError("Jira getIssue returned an unexpected text response.")
+	if not isinstance(result, dict):
+		raise ValueError(
+			f"Jira getIssue returned {type(result).__name__}; expected a ticket object."
+		)
+	return result
+
+
 def _adf_to_text(value: object) -> str:
 	if isinstance(value, str):
 		return value
@@ -77,194 +111,147 @@ def _adf_to_text(value: object) -> str:
 	return "".join(_adf_to_text(item) for item in value.get("content", []))
 
 
-def validate_env_vars() -> None:
-    required_vars = [
-        "OPENAI_API_KEY",
-		"MCP_GATEWAY_TOKEN",
-		"GITHUB_PERSONAL_ACCESS_TOKEN",
-		"JIRA_TICKET_JSON",
-    ]
-    for var in required_vars:
-        if not os.environ.get(var):
-            raise SystemExit(f"Error: environment variable {var} is not set.")
+def load_gateway_token() -> str:
+	token_file = os.environ.get(
+		"MCP_GATEWAY_TOKEN_FILE", "/run/secrets/mcp_gateway_token"
+	)
+	try:
+		with open(token_file, encoding="utf-8") as file:
+			token = file.read().strip()
+	except OSError as error:
+		raise SystemExit(
+			f"Error: cannot read the MCP gateway token file at {token_file}: {error}"
+		) from error
+	if not token:
+		raise SystemExit(f"Error: MCP gateway token file at {token_file} is empty.")
+	return token
+
+
+def _find_http_status(error: BaseException) -> int | None:
+	response = getattr(error, "response", None)
+	status_code = getattr(response, "status_code", None)
+	if isinstance(status_code, int):
+		return status_code
+	if isinstance(error, BaseExceptionGroup):
+		for nested_error in error.exceptions:
+			status_code = _find_http_status(nested_error)
+			if status_code is not None:
+				return status_code
+	return None
+
+
+def _mcp_initialization_error(server_name: str, error: Exception) -> RuntimeError:
+	status_code = _find_http_status(error)
+	if status_code == 401:
+		return RuntimeError(
+			f"Failed to authenticate with the MCP gateway while initializing "
+			f"{server_name} (HTTP 401). The launcher obtained a fresh session "
+			"token; verify the Keycloak issuer/audience configuration and gateway "
+			"realm settings."
+		)
+	if status_code == 403:
+		return RuntimeError(
+			f"The MCP gateway denied access while initializing {server_name} "
+			"(HTTP 403). Check that the token has the agentgateway audience, "
+			"the configured agent role, and any required Jenkins folder role."
+		)
+	return RuntimeError(
+		f"Failed to initialize the {server_name} MCP server "
+		f"({type(error).__name__}: {error})."
+	)
+
 
 async def main() -> None:
 	agent_id = os.environ.pop("LANGSMITH_AGENT_ID", None)
 	agent_environment = os.environ.pop("LANGSMITH_AGENT_ENVIRONMENT", None)
 	if agent_id:
 		os.environ.setdefault("LANGSMITH_PROJECT", agent_id)
-	validate_env_vars()
-	ticket = load_ticket_payload()
+	gateway_token = load_gateway_token()
+	ticket_json = os.environ.get("JIRA_TICKET_JSON")
+	issue_key = os.environ.get("JIRA_ISSUE_KEY")
+	if not ticket_json and not issue_key:
+		raise SystemExit("Error: set JIRA_ISSUE_KEY or JIRA_TICKET_JSON.")
 
 	mcp_client = MultiServerMCPClient(
 		{
-			"jenkins": {
+			"gateway": {
 				"transport": "streamable_http",
 				"url": os.environ.get(
-						"MCP_GATEWAY_URL", "http://localhost:3000/mcp"
+					"MCP_GATEWAY_URL", "http://agentgateway:3000/mcp"
 				),
 				"headers": {
-						"Authorization": f"Bearer {os.environ['MCP_GATEWAY_TOKEN']}"
+					"Authorization": f"Bearer {gateway_token}"
 				},
-			},
-			"jira": {
-				"transport": "streamable_http",
-				"url": os.environ.get(
-						"MCP_GATEWAY_URL", "http://localhost:3000/mcp"
-				),
-					"headers": {
-						"Authorization": f"Bearer {os.environ['MCP_GATEWAY_TOKEN']}"
-					},
-			},
-			"github": {
-				"transport": "stdio",
-				"command": "docker",
-				"args": [
-					"run",
-					"-i",
-					"--rm",
-					"-e",
-					"GITHUB_PERSONAL_ACCESS_TOKEN",
-					"ghcr.io/github/github-mcp-server:1.12.2",
-				],
-				"env": {
-					"GITHUB_PERSONAL_ACCESS_TOKEN": os.environ[
-						"GITHUB_PERSONAL_ACCESS_TOKEN"
-					]
-				},
-			},
-			"aws": {
-				"transport": "stdio",
-				"command": "uvx",
-				"args": [
-					"mcp-proxy-for-aws-cli@latest",
-					"https://aws-mcp.us-east-1.api.aws/mcp",
-					"--metadata",
-					"AWS_REGION=us-east-1"
-				],
-				"env": {
-					"AWS_PROFILE": "default"
-				}
 			},
 		}
 	)
-	tools = {}
-	for server_name in ("jenkins", "jira", "github", "aws"):
+	gateway_tools = []
+	last_gateway_error = None
+	requires_issue_tool = not ticket_json
+	for attempt in range(15):
 		try:
-			tools[server_name] = await mcp_client.get_tools(server_name=server_name)
+			gateway_tools = await mcp_client.get_tools(server_name="gateway")
+			last_gateway_error = None
 		except Exception as error:
-			raise RuntimeError(
-				f"Failed to initialize the {server_name} MCP server "
-				f"({type(error).__name__}: {error})."
-			) from error
-	agent_tools_mapping = {
-		"scope_evaluation": {"jira": []},
-		"investigation": {
-			"jenkins": ALL_TOOLS,
-			"github": ALL_TOOLS,
-			"jira": ["moveStoryToInProgress"],
-			"aws": ALL_TOOLS,
-		},
-		"outcome_review": {"jira": ["addComment"]},
-	}
-	validate_required_tools(agent_tools_mapping, tools)
-
-	model = ChatOpenAI(model=os.environ.get("OPENAI_MODEL", "gpt-4o-mini"))
-
-	def route_decision(state: AgentState) -> str:
-		decision = state["current_decision"]
-		if decision is None:
-			raise ValueError("Cannot route a ticket before it has been evaluated.")
-		return "process" if decision["candidate"] else "comment_not_eligible"
-
-	async def evaluate_scope_node(state: AgentState) -> dict:
-		ticket = state["current_ticket"]
-		if ticket is None:
-			raise ValueError("Cannot evaluate without a current ticket.")
-		decision = await evaluate_ticket_scope(model, ticket)
-		return {"current_decision": decision}
-
-	async def investigate_ticket_node(state: AgentState) -> dict:
-		ticket = state["current_ticket"]
-		if ticket is None:
-			raise ValueError("Cannot investigate without a current ticket.")
-		my_tools = get_tools(tools, "investigation", agent_tools_mapping)
-		decision = state["current_decision"]
-		if decision is None:
-			raise ValueError("Cannot investigate a ticket before scope evaluation.")
-		result = await investigate_ticket(my_tools, ticket, decision, model)
-		return {"processing_result": result}
-
-	async def review_outcome_node(state: AgentState) -> dict:
-		ticket = state["current_ticket"]
-		decision = state["current_decision"]
-		processing_result = state["processing_result"]
-		if ticket is None or decision is None or processing_result is None:
-			raise ValueError(
-				"Cannot review the outcome without the ticket and investigation evidence."
-			)
-		my_tools = get_tools(tools, "outcome_review", agent_tools_mapping)
-		result = await review_outcome_and_comment(
-			model, ticket, decision, processing_result, my_tools
+			last_gateway_error = error
+		if not requires_issue_tool or any(
+			getattr(tool, "name", None) == "getIssue" for tool in gateway_tools
+		):
+			break
+		if attempt < 14:
+			await asyncio.sleep(1)
+	if requires_issue_tool and not any(
+		getattr(tool, "name", None) == "getIssue" for tool in gateway_tools
+	):
+		if last_gateway_error is not None:
+			raise _mcp_initialization_error(
+				"gateway", last_gateway_error
+			) from last_gateway_error
+		available_names = sorted(
+			getattr(tool, "name", "<unnamed>") for tool in gateway_tools
 		)
-		return {"final_result": result}
-
-	async def comment_not_eligible_node(state: AgentState) -> dict:
-		ticket = state["current_ticket"]
-		decision = state["current_decision"]
-		if ticket is None or decision is None:
-			raise ValueError("Cannot comment without a current ticket and its evaluation.")
-		my_tools = get_tools(tools, "outcome_review", agent_tools_mapping)
-		await comment_out_of_scope_ticket(my_tools, ticket, decision)
-		return {
-			"final_result": {
-				"key": ticket["key"],
-				"resolution_status": "not eligible",
-				"rationale": decision["rationale"],
-			}
-		}
-
-	graph = StateGraph(AgentState)
-	graph.add_node("scope_evaluation", evaluate_scope_node)
-	graph.add_node("investigation", investigate_ticket_node)
-	graph.add_node("outcome_review", review_outcome_node)
-	graph.add_node("comment_not_eligible", comment_not_eligible_node)
-	graph.add_edge(START, "scope_evaluation")
-	graph.add_conditional_edges(
-		"scope_evaluation",
-		route_decision,
-		{
-			"process": "investigation",
-			"comment_not_eligible": "comment_not_eligible",
-		},
+		raise RuntimeError(
+			"The Jira MCP gateway did not expose getIssue after waiting for local "
+			f"MCP targets to become ready. Tools returned: {available_names}."
+		)
+	tools = group_gateway_tools(gateway_tools, GATEWAY_TOOL_SERVER_MAPPING)
+	if ticket_json:
+		ticket = load_ticket_payload()
+	else:
+		jira_tools = {getattr(tool, "name", None): tool for tool in tools["jira"]}
+		get_issue = jira_tools.get("getIssue")
+		if get_issue is None:
+			raise RuntimeError(
+				"The Jira MCP gateway does not expose getIssue; update the gateway "
+				"and grant the configured agent role access."
+			)
+		fetched_ticket = normalize_ticket(
+			decode_jira_tool_result(
+				await get_issue.ainvoke({"issue_key": issue_key})
+			)
+		)
+		if fetched_ticket["key"].casefold() != issue_key.casefold():
+			raise ValueError(
+				f"Jira getIssue returned {fetched_ticket['key']} when "
+				f"{issue_key} was requested."
+			)
+		ticket = fetched_ticket
+	validate_required_tools(
+		AGENT_TOOLS_MAPPING,
+		tools,
+		optional_servers={"aws", "jenkins"},
 	)
-	graph.add_edge("investigation", "outcome_review")
-	graph.add_edge("outcome_review", END)
-	graph.add_edge("comment_not_eligible", END)
-	compiled_ticket_graph = graph.compile()
+
+	model = ChatOpenAI(
+		model=os.environ.get("OPENAI_MODEL", "openai/gpt-4o-mini"),
+		api_key=gateway_token,
+		base_url=os.environ.get(
+			"MCP_GATEWAY_LLM_URL", "http://agentgateway:4000/v1"
+		),
+	)
 
 	async def run_ticket(current_ticket: dict) -> dict:
-		previous_comment = previous_ineligibility_comment(current_ticket)
-		if previous_comment:
-			return {
-				"final_result": {
-					"key": current_ticket["key"],
-					"resolution_status": "skipped",
-					"rationale": (
-						"This ticket was previously marked not eligible; "
-						"it was skipped without reevaluation or another Jira comment. "
-						+ (previous_comment or "")
-					),
-				}
-			}
-		return await compiled_ticket_graph.ainvoke(
-			{
-				"current_ticket": current_ticket,
-				"current_decision": None,
-				"processing_result": None,
-				"final_result": None,
-			}
-		)
+		return await run_ticket_workflow(current_ticket, model, tools)
 
 	ticket_trace = traceable(
 		name=str(ticket["key"]),
