@@ -1,0 +1,110 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+llm:
+  policies:
+    jwtAuth:
+      issuer: http://localhost:7080/realms/devops-agent
+      audiences:
+        - agentgateway
+      jwks:
+        url: http://keycloak:8080/realms/devops-agent/protocol/openid-connect/certs
+  models:
+# AGENT_MODEL_POLICIES
+mcp:
+  port: 3000
+  prefixMode: never
+  policies:
+    mcpAuthentication:
+      mode: strict
+      issuer: http://localhost:7080/realms/devops-agent
+      audiences:
+        - agentgateway
+      jwks:
+        url: http://keycloak:8080/realms/devops-agent/protocol/openid-connect/certs
+      resourceMetadata:
+        resource: http://localhost:3000/mcp
+        scopesSupported:
+          - openid
+        bearerMethodsSupported:
+          - header
+    mcpAuthorization:
+# AGENT_TOOL_POLICIES
+    mcpGuardrails:
+      processors:
+        - kind: expression
+          methods:
+            tools/call: request
+          condition: >-
+            mcp.params.name in ["getIssue", "addComment", "moveStoryToInProgress"] &&
+            (
+              !has(mcp.params.arguments) ||
+              !has(mcp.params.arguments.issue_key) ||
+              !has(jwt.ticket_key) ||
+              mcp.params.arguments.issue_key != jwt.ticket_key
+            )
+          reject: "Ticket access is outside this agent session's assigned issue"
+        - kind: expression
+          methods:
+            tools/call: request
+          condition: >-
+            mcp.params.name in ["getJobsInFolder", "getFolders"] &&
+            (
+              !has(mcp.params.arguments) ||
+              !has(mcp.params.arguments.folder_path) ||
+              !(mcp.params.arguments.folder_path.split("/").all(s, s != "" && s != "." && s != ".." && !s.contains("\\"))) ||
+              !has(jwt.realm_access.roles) ||
+              !("jenkins-" + mcp.params.arguments.folder_path.split("/")[0] in jwt.realm_access.roles)
+            )
+          reject: "Jenkins folder is outside this agent's assigned scope"
+        - kind: expression
+          methods:
+            tools/call: request
+          condition: >-
+            mcp.params.name in ["getLastBuildMetadata", "getConsoleText", "getJobConfig"] &&
+            (
+              !has(mcp.params.arguments) ||
+              !has(mcp.params.arguments.job_path) ||
+              !(mcp.params.arguments.job_path.split("/").all(s, s != "" && s != "." && s != ".." && !s.contains("\\"))) ||
+              !has(jwt.realm_access.roles) ||
+              !("jenkins-" + mcp.params.arguments.job_path.split("/")[0] in jwt.realm_access.roles)
+            )
+          reject: "Jenkins job is outside this agent's assigned scope"
+  targets:
+    - name: jenkins
+      mcp:
+        host: http://jenkins-mcp:8000/mcp
+    - name: jira
+      mcp:
+        host: http://jira-mcp:8000/mcp
+    - name: github
+      mcp:
+        host: https://api.githubcopilot.com/mcp/
+      policies:
+        backendAuth:
+          key:
+            value: "$GITHUB_PERSONAL_ACCESS_TOKEN"
+    - name: aws
+      mcp:
+        host: https://aws-mcp.us-east-1.api.aws/mcp
+      policies:
+        backendAuth:
+          aws:
+            region: us-east-1
+            serviceName: aws-mcp
+        transformations:
+          request:
+            body: |
+              request.method == "POST" && request.body != "" ?
+                json(request.body).with(body,
+                  body.method == "tools/call" ?
+                    body.merge({
+                      "params": body.params.merge({
+                        "_meta": has(body.params._meta) ?
+                          body.params._meta.merge({"AWS_REGION": "us-east-1"}) :
+                          {"AWS_REGION": "us-east-1"}
+                      })
+                    })
+                    :
+                    body
+                )
+                :
+                request.body

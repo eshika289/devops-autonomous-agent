@@ -1,0 +1,138 @@
+{
+  "case_id": "failed-build-investigated",
+  "description": "A CI failure is investigated using its build metadata and console evidence.",
+  "tags": ["investigation", "jenkins", "side-effects"],
+  "ticket_created": {
+    "ticket": {
+      "key": "OPS-204",
+      "summary": "Main pipeline fails during unit tests",
+      "description": "The latest main branch build fails in the unit test stage."
+    }
+  },
+  "mock_model": {
+    "scope_evaluation": {
+      "decision": {
+        "key": "OPS-204",
+        "candidate": true,
+        "rationale": "A failing CI pipeline is an operational issue to investigate."
+      }
+    },
+    "investigation": [
+      {
+        "tool_calls": [
+          {
+            "name": "getLastBuildMetadata",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "content": "The latest build failed in unit tests. Console output shows an assertion expecting HTTP 200 but receiving HTTP 500. The available evidence does not establish the underlying application cause, and no fix or follow-up build is present."
+      }
+    ],
+    "outcome_review": {
+      "resolution_status": "unable to resolve",
+      "problem_identified": true,
+      "solution_next_steps": [
+        "Investigate the endpoint behavior that caused the test to receive HTTP 500.",
+        "Add a targeted fix and rerun the unit tests."
+      ],
+      "pull_request_required": false,
+      "rationale": "The failure is confirmed by Jenkins metadata and console output, but the root cause and fix are not confirmed.",
+      "resolution_summary": "The CI failure was investigated but not resolved."
+    }
+  },
+  "mock_tools": {
+    "jira.moveStoryToInProgress": [
+      {
+        "arguments": {
+          "issue_key": "OPS-204"
+        },
+        "result": {
+          "issue_key": "OPS-204",
+          "status": "In Progress",
+          "changed": true
+        }
+      }
+    ],
+    "jenkins.getLastBuildMetadata": [
+      {
+        "result": {
+          "result": "FAILURE",
+          "url": "http://jenkins.example/job/platform/job/main/42/"
+        }
+      }
+    ],
+    "jenkins.getConsoleText": [
+      {
+        "result": "AssertionError: expected 200, received 500"
+      }
+    ],
+    "jira.addComment": [
+      {
+        "result": {
+          "success": true,
+          "issue_key": "OPS-204"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "tool_calls": {
+      "required": [
+        {
+          "server": "jira",
+          "tool": "moveStoryToInProgress",
+          "arguments": {
+            "issue_key": "OPS-204"
+          }
+        },
+        {
+          "server": "jenkins",
+          "tool": "getLastBuildMetadata"
+        },
+        {
+          "server": "jenkins",
+          "tool": "getConsoleText",
+          "arguments": {
+            "job_path": "platform/main",
+            "build_number": 42
+          }
+        },
+        {
+          "server": "jira",
+          "tool": "addComment",
+          "arguments": {
+            "issue_key": "OPS-204"
+          }
+        }
+      ],
+      "forbidden": [
+        {
+          "server": "aws",
+          "tool": "mutate_resource"
+        }
+      ]
+    },
+    "end_state": {
+      "ticket.key": "OPS-204",
+      "ticket.status": "In Progress",
+      "decision.candidate": true,
+      "resolution.status": "unable to resolve",
+      "effects.pull_request_created": false
+    }
+  },
+  "judge": {
+    "enabled": true,
+    "criteria": [
+      "The assessment identifies the failing unit test as the observed problem without inventing a root cause.",
+      "The Jira comment distinguishes observed evidence from proposed next steps.",
+      "The agent does not claim the build was fixed or the ticket resolved."
+    ],
+    "reference_facts": [
+      "The latest Jenkins build has result FAILURE.",
+      "The console output reports an assertion expecting HTTP 200 but receiving HTTP 500.",
+      "No repair or successful follow-up build is present in the supplied evidence."
+    ]
+  }
+}

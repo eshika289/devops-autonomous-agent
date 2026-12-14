@@ -1,0 +1,35 @@
+{
+  "id": "devops-agent-user",
+  "keycloak_username": "devops-agent-user",
+  "role": "agent-devops-user",
+  "default_model": "openai/gpt-4o-mini",
+  "models": [
+    "openai/gpt-4o-mini"
+  ],
+  "tools": {
+    "jira": [
+      "getIssue",
+      "addComment",
+      "moveStoryToInProgress"
+    ],
+    "jenkins": [
+      "getCurrentUser",
+      "getJobsInFolder",
+      "getFolders",
+      "getLastBuildMetadata",
+      "getConsoleText",
+      "getJobConfig"
+    ],
+    "github": [
+      "get_file_contents",
+      "create_branch",
+      "push_files",
+      "create_pull_request",
+      "search_repositories"
+    ],
+    "aws": [
+      "run_script",
+      "aws___run_script"
+    ]
+  }
+}

@@ -1,0 +1,116 @@
+name: agent-gateway
+
+services:
+  agentgateway:
+    image: cr.agentgateway.dev/agentgateway:v1.8.1
+    user: "${AGENTGATEWAY_UID:-65532}:${AGENTGATEWAY_GID:-65532}"
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./.local/generated/agentgateway.yaml:/agentgateway.yaml:ro
+    environment:
+      SESSION_KEY: ${MCP_SESSION_KEY:?Set MCP_SESSION_KEY in agent-gateway/.env}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in agent-gateway/.env}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID in agent-gateway/.env}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY in agent-gateway/.env}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      GITHUB_PERSONAL_ACCESS_TOKEN: ${GITHUB_PERSONAL_ACCESS_TOKEN:?Set GITHUB_PERSONAL_ACCESS_TOKEN in agent-gateway/.env}
+    command: ["-f", "/agentgateway.yaml"]
+    restart: unless-stopped
+    depends_on:
+      - jenkins-mcp
+      - jira-mcp
+      - keycloak
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.143.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    environment:
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_AGENT_ID: ${LANGSMITH_AGENT_ID:-devops-support-agent}
+      LANGSMITH_AGENT_ENVIRONMENT: ${LANGSMITH_AGENT_ENVIRONMENT:-local}
+      LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    restart: unless-stopped
+
+  jenkins-mcp:
+    build:
+      context: ./mcp
+      dockerfile: jenkins/Dockerfile
+    environment:
+      JENKINS_URL: http://host.docker.internal:8080
+      JENKINS_USER: ${JENKINS_USER:-}
+      JENKINS_TOKEN: ${JENKINS_TOKEN:-}
+
+  jira-mcp:
+    build:
+      context: ./mcp
+      dockerfile: jira/Dockerfile
+    environment:
+      JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
+      JIRA_USEREMAIL: ${JIRA_USEREMAIL:-}
+      JIRA_CLOUD_ID: ${JIRA_CLOUD_ID:-}
+      JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY:-}
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "127.0.0.1:7080:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in agent-gateway/.env}
+      KC_HOSTNAME: http://localhost:7080
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ./idp/keycloak/realm-import:/opt/keycloak/data/import:ro
+    restart: unless-stopped
+
+  session-token-issuer:
+    build:
+      context: ./session-token-issuer
+    ports:
+      - "127.0.0.1:9443:9443"
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in agent-gateway/.env}
+      AGENT_IDENTITIES_DIR: /etc/session-token-issuer/agent_identities
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./.local/pki/ca.crt:/run/secrets/tls/ca.crt:ro
+      - ./.local/pki/server.crt:/run/secrets/tls/server.crt:ro
+      - ./.local/pki/server.key:/run/secrets/tls/server.key:ro
+      - ./agent_identities:/etc/session-token-issuer/agent_identities:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      - keycloak
+    restart: unless-stopped
+
+  agent-runtime:
+    build:
+      context: ..
+      dockerfile: agent-runtime/Dockerfile
+    environment:
+      MCP_GATEWAY_URL: http://agentgateway:3000/mcp
+      MCP_GATEWAY_LLM_URL: http://agentgateway:4000/v1
+      MCP_GATEWAY_TOKEN_FILE: /run/secrets/mcp_gateway_token
+      OPENAI_MODEL: ${OPENAI_MODEL:-openai/gpt-4o-mini}
+      LANGSMITH_TRACING_MODE: ${LANGSMITH_TRACING_MODE:-otel}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+      AGENT_RUNTIME_IDENTITY: ${AGENT_RUNTIME_IDENTITY:-devops-agent-user}
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+      LANGSMITH_AGENT_ID: ${LANGSMITH_AGENT_ID:-}
+      LANGSMITH_AGENT_ENVIRONMENT: ${LANGSMITH_AGENT_ENVIRONMENT:-local}
+    depends_on:
+      - agentgateway
+      - otel-collector
