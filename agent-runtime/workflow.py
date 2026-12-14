@@ -33,6 +33,7 @@ GATEWAY_TOOL_SERVER_MAPPING = {
 		"create_pull_request",
 		"get_file_contents",
 		"push_files",
+		"search_repositories",
 	],
 	"aws": ["run_script", "aws___run_script"],
 }

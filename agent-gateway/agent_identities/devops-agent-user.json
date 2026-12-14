@@ -24,7 +24,8 @@
       "get_file_contents",
       "create_branch",
       "push_files",
-      "create_pull_request"
+      "create_pull_request",
+      "search_repositories"
     ],
     "aws": [
       "run_script",

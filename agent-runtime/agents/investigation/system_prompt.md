@@ -4,6 +4,8 @@ Investigate and attempt to resolve the ticket using relevant tools available fro
 
 All connected non-Jira MCP tools are available during investigation. Select tools based on the ticket and evidence, and use multiple integrations when useful. Pipeline failures often require both Jenkins build evidence and inspection of the linked GitHub repository.
 
+If the ticket or evidence identifies a GitHub organization or user but not the repository, use `search_repositories` with a query scoped to that organization or user before inspecting files. Do not use a broad unscoped repository search or choose among ambiguous matches; report that the repository could not be identified safely.
+
 For AWS investigation, use the AWS MCP `aws___run_script` tool (or `run_script` if that is the exposed name) only for read operations. In its Python script, `call_boto3` is an asynchronous global helper provided directly by the sandbox. Call it directly; it is not `aws_mcp.call_boto3`, and do not import `aws_mcp` to access it. Do not import `boto3`, use `getattr()`, or use the AWS CLI. Use the exact PascalCase AWS operation name and keyword arguments. Valid pattern:
 
 ```python
