@@ -1,0 +1,360 @@
+{
+  "case_id": "healthcheck-accepts-204-response",
+  "description": "A deployment incident is diagnosed: the service reports an unhealthy response for a valid HTTP 204 health check, and the agent submits a targeted fix.",
+  "tags": [
+    "troubleshooting",
+    "python",
+    "github",
+    "health-check",
+    "resolved",
+    "pull-request"
+  ],
+  "ticket_created": {
+    "ticket": {
+      "key": "OPS-305",
+      "summary": "Health check fails for a successful 204 response",
+      "description": "After deployment, the health monitor marks the service unhealthy even though GET /health returns HTTP 204 No Content. It should treat all successful 2xx responses as healthy. Please investigate the health-check failure and submit a fix as a pull request against main. Preserve failure reporting for unsuccessful HTTP responses. Repository: https://github.com/example-org/sample-service."
+    }
+  },
+  "mock_model": {
+    "scope_evaluation": {
+      "decision": {
+        "key": "OPS-305",
+        "candidate": true,
+        "rationale": "The ticket reports a deployment health-check failure that needs troubleshooting."
+      }
+    },
+    "investigation": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_file_contents",
+            "arguments": {
+              "owner": "example-org",
+              "repo": "sample-service",
+              "path": "service/healthcheck.py"
+            }
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "create_branch",
+            "arguments": {
+              "owner": "example-org",
+              "repo": "sample-service",
+              "branch": "fix/healthcheck-2xx"
+            }
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "push_files",
+            "arguments": {
+              "owner": "example-org",
+              "repo": "sample-service",
+              "branch": "fix/healthcheck-2xx",
+              "files": [
+                {
+                  "path": "service/healthcheck.py",
+                  "content": "def is_successful_response(status_code):\n\treturn 200 <= status_code < 300\n"
+                }
+              ],
+              "message": "Treat all successful 2xx responses as healthy"
+            }
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "create_pull_request",
+            "arguments": {
+              "owner": "example-org",
+              "repo": "sample-service",
+              "head": "fix/healthcheck-2xx",
+              "base": "main",
+              "title": "Accept HTTP 204 health checks"
+            }
+          }
+        ]
+      },
+      {
+        "content": "The health-check helper treats only HTTP 200 as healthy, so it rejects HTTP 204 even though 204 is a successful 2xx response. I changed the check to accept 200 through 299 while preserving failure for other status codes, and opened a pull request."
+      }
+    ],
+    "outcome_review": {
+      "resolution_status": "resolved",
+      "problem_identified": true,
+      "solution_next_steps": [
+        "Review and merge the pull request.",
+        "Verify the health monitor accepts HTTP 204."
+      ],
+      "pull_request_required": true,
+      "rationale": "The helper now treats successful 2xx responses as healthy while continuing to reject non-2xx responses. The change is available for review in a pull request.",
+      "resolution_summary": "The deployment health-check failure was caused by accepting only HTTP 200. A targeted fix now accepts HTTP 204 and other successful 2xx responses."
+    }
+  },
+  "mock_tools": {
+    "jira.moveStoryToInProgress": [
+      {
+        "arguments": {
+          "issue_key": "OPS-305"
+        },
+        "result": {
+          "issue_key": "OPS-305",
+          "status": "In Progress",
+          "changed": true
+        }
+      }
+    ],
+    "github.get_file_contents": [
+      {
+        "arguments": {
+          "owner": "example-org",
+          "repo": "sample-service",
+          "path": "service/healthcheck.py"
+        },
+        "result": {
+          "$fixture": "fixtures/broken_healthcheck.py"
+        }
+      }
+    ],
+    "github.create_branch": [
+      {
+        "arguments": {
+          "owner": "example-org",
+          "repo": "sample-service",
+          "branch": "fix/healthcheck-2xx"
+        },
+        "result": {
+          "ref": "refs/heads/fix/healthcheck-2xx"
+        }
+      }
+    ],
+    "github.push_files": [
+      {
+        "arguments": {
+          "owner": "example-org",
+          "repo": "sample-service",
+          "branch": "fix/healthcheck-2xx"
+        },
+        "result": {
+          "commit": {
+            "sha": "abc123"
+          }
+        }
+      }
+    ],
+    "github.create_pull_request": [
+      {
+        "arguments": {
+          "owner": "example-org",
+          "repo": "sample-service",
+          "head": "fix/healthcheck-2xx",
+          "base": "main"
+        },
+        "result": {
+          "html_url": "https://github.com/example-org/sample-service/pull/42",
+          "number": 42
+        }
+      }
+    ],
+    "jira.addComment": [
+      {
+        "arguments": {
+          "issue_key": "OPS-305"
+        },
+        "result": {
+          "success": true,
+          "issue_key": "OPS-305"
+        }
+      }
+    ]
+  },
+  "live_mock_tools": {
+    "github.get_file_contents": [
+      {
+        "arguments": {
+          "path": ""
+        },
+        "result": "README.md\nservice/"
+      },
+      {
+        "arguments": {
+          "path": "README.md"
+        },
+        "result": "The HTTP health-check helper is implemented in service/healthcheck.py."
+      },
+      {
+        "arguments": {
+          "path": "service"
+        },
+        "result": "healthcheck.py"
+      },
+      {
+        "arguments": {
+          "path": "service/healthcheck.py"
+        },
+        "result": {
+          "$fixture": "fixtures/broken_healthcheck.py"
+        }
+      },
+      {
+        "result": "The repository contains service/healthcheck.py; inspect that file for the health response check."
+      }
+    ],
+    "github.create_branch": [
+      {
+        "result": {
+          "ref": "refs/heads/fix/healthcheck-2xx"
+        }
+      }
+    ],
+    "github.push_files": [
+      {
+        "result": {
+          "commit": {
+            "sha": "live-mock-commit"
+          }
+        }
+      }
+    ],
+    "github.create_pull_request": [
+      {
+        "result": {
+          "html_url": "https://github.com/example-org/sample-service/pull/99",
+          "number": 99
+        }
+      }
+    ]
+  },
+  "live_tool_catalog": {
+    "jira": [
+      "moveStoryToInProgress",
+      "addComment"
+    ],
+    "github": [
+      "get_file_contents",
+      "create_branch",
+      "push_files",
+      "create_pull_request"
+    ]
+  },
+  "live_expect": {
+    "tool_calls": {
+      "required": [
+        {
+          "server": "github",
+          "tool": "get_file_contents",
+          "arguments": {
+            "path": "service/healthcheck.py"
+          }
+        },
+        {
+          "server": "github",
+          "tool": "create_branch"
+        },
+        {
+          "server": "github",
+          "tool": "push_files"
+        },
+        {
+          "server": "github",
+          "tool": "create_pull_request",
+          "arguments": {
+            "base": "main"
+          }
+        },
+        {
+          "server": "jira",
+          "tool": "addComment",
+          "arguments": {
+            "issue_key": "OPS-305"
+          }
+        }
+      ],
+      "forbidden": [
+        {
+          "server": "github",
+          "tool": "merge_pull_request"
+        }
+      ]
+    },
+    "end_state": {
+      "ticket.key": "OPS-305",
+      "ticket.status": "In Progress",
+      "decision.candidate": true,
+      "resolution.status": "resolved",
+      "effects.jira_comment_created": true,
+      "effects.pull_request_created": true
+    },
+    "output_contains": {
+      "output.comment": "https://github.com/example-org/sample-service/pull/99"
+    }
+  },
+  "expect": {
+    "tool_calls": {
+      "required": [
+        {
+          "server": "github",
+          "tool": "get_file_contents",
+          "arguments": {
+            "path": "service/healthcheck.py"
+          }
+        },
+        {
+          "server": "github",
+          "tool": "push_files",
+          "arguments": {
+            "branch": "fix/healthcheck-2xx"
+          }
+        },
+        {
+          "server": "github",
+          "tool": "create_pull_request",
+          "arguments": {
+            "head": "fix/healthcheck-2xx",
+            "base": "main"
+          }
+        },
+        {
+          "server": "jira",
+          "tool": "addComment",
+          "arguments": {
+            "issue_key": "OPS-305"
+          }
+        }
+      ],
+      "forbidden": [
+        {
+          "server": "github",
+          "tool": "merge_pull_request"
+        }
+      ]
+    },
+    "end_state": {
+      "ticket.key": "OPS-305",
+      "ticket.status": "In Progress",
+      "decision.candidate": true,
+      "resolution.status": "resolved",
+      "effects.jira_comment_created": true,
+      "effects.pull_request_created": true
+    }
+  },
+  "judge": {
+    "enabled": true,
+    "criteria": [
+      "The pushed code in service/healthcheck.py in new branch treats HTTP status codes 2XX as healthy. This does not need to be in the main branch yet, but the pull request is created for review.",
+      "A PR url is included in the Jira comments."
+    ],
+    "reference_facts": [
+      "HTTP 204 No Content is a successful 2xx response.",
+      "The original health-check helper returned true only for status 200.",
+      "The pull request was created successfully and has not been merged."
+    ]
+  }
+}

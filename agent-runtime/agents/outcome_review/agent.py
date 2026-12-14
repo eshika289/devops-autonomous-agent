@@ -129,8 +129,13 @@ async def review_outcome_and_comment(
 		result["resolution_status"] = "unable to resolve"
 		result["rationale"] += " The underlying problem was not confirmed by the evidence."
 	if result["resolution_status"] == "resolved" and not result["solution_next_steps"]:
-		result["resolution_status"] = "unable to resolve"
-		result["rationale"] += " No concrete mitigation or next steps were verified."
+		if pull_request_url:
+			result["solution_next_steps"] = [
+				"Review the pull request and merge it if approved."
+			]
+		else:
+			result["resolution_status"] = "unable to resolve"
+			result["rationale"] += " No concrete mitigation or next steps were verified."
 	if result["pull_request_required"] and not pull_request_url:
 		result["resolution_status"] = "unable to resolve"
 		result["rationale"] += (

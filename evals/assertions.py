@@ -46,6 +46,15 @@ def check_expectations(expect: Mapping[str, Any], result: Mapping[str, Any]) -> 
 					f"end-state mismatch at '{state_path}': "
 					f"expected {expected_value!r}, got {actual_value!r}"
 				)
+
+	for output_path, expected_text in expect.get("output_contains", {}).items():
+		found, actual_value = _read_path(result, output_path)
+		if not found:
+			failures.append(f"expected output path '{output_path}' was not present")
+		elif not isinstance(actual_value, str) or expected_text not in actual_value:
+			failures.append(
+				f"output at '{output_path}' did not contain {expected_text!r}"
+			)
 	return failures
 
 

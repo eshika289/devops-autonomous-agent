@@ -18,7 +18,7 @@ Cases are grouped by outcome:
 
 Keep case-specific supporting files next to their case, commonly under a
 `fixtures/` subdirectory. A mock tool result can load a text fixture with
-`{"$fixture": "fixtures/broken_port_config.py"}`. Fixture paths are resolved
+`{"$fixture": "fixtures/broken_healthcheck.py"}`. Fixture paths are resolved
 relative to the case file and may not escape that case's directory. The runner
 discovers JSON cases recursively, so new outcome folders are picked up
 automatically.
@@ -32,7 +32,8 @@ Each JSON case file under `golden_truth/` contains:
 - `mock_tools` keyed by `server.tool`, with each tool's response sequence under `result`.
 - `mock_model` with scripted scope, investigation, and outcome-review model responses.
 - `expect.tool_calls` with `required`, `forbidden`, `ordered`, or `exact` checks.
-- `expect.end_state` with expected values addressed by dotted paths in the runner's returned state.
+- Optional `live_tool_catalog`, `live_mock_tools`, and `live_expect` overrides for live model comparisons. Use these to give a scenario only relevant tools, provide repeatable mock responses, and assert outcomes without requiring the scripted model's exact arguments.
+- `expect.end_state` with expected values addressed by dotted paths in the runner's returned state; optional `output_contains` checks literal output evidence such as a PR URL.
 - Optional `judge` criteria and reference facts for a separate semantic evaluation pass.
 
 `evals.mocks.build_mock_tools(case)` creates server-grouped tools with an async `ainvoke(arguments)` method, suitable for dependency injection into the agent. Each call consumes the next scripted result for that tool and is recorded in a shared chronological call log. A response may include `arguments` to require a recursive subset match. Call `assert_all_responses_consumed(...)` after the run so missing expected interactions fail instead of silently passing.
@@ -76,8 +77,11 @@ Run a single case or print normalized results:
 ```
 
 To evaluate live models while keeping all MCP tools mocked, set
-`OPENAI_API_KEY` and pass one or more model names. Repeat `--model` to compare
-models against the same cases; reports include the model name:
+`OPENAI_API_KEY` and pass one or more model names. The scripted baseline runs
+alongside each requested live model. Repeat `--model` to compare models against
+the same cases. Each live model/case pair runs three times by default; the
+scripted baseline runs once. Reports show deterministic pass counts such as
+`2/3` and judge score averages across the attempts:
 
 ```sh
 OPENAI_API_KEY=... ./.venv/bin/python -m evals.run \
@@ -91,9 +95,15 @@ do not call live Jira, GitHub, Jenkins, or AWS services. Configured `mock_tools`
 responses are used, and unconfigured gateway tools return a recorded no-op
 error. Live runs call the configured model API and may incur costs; the case's
 `mock_model` responses are bypassed.
+Use `--runs N` to change the number of live attempts; for example, `--runs 5`
+runs each live model/case pair five times. The average judge score uses the
+successful judge scores available for those attempts.
 
-Run the optional semantic judge against the output with `OPENAI_API_KEY` set
-(this makes model API calls and may incur costs):
+Run the optional semantic judge with `OPENAI_API_KEY` set. It assigns each
+judged attempt a score from 0 to 100; these scores do not change deterministic
+pass/fail results. The final summary averages scores per case across attempts,
+then reports the per-model score sum and average. Judge calls run for every
+attempt and may incur costs:
 
 ```sh
 OPENAI_API_KEY=... ./.venv/bin/python -m evals.run \
@@ -103,6 +113,17 @@ OPENAI_API_KEY=... ./.venv/bin/python -m evals.run \
 Use `--judge-model` to choose a judge model independently. Without `--model`,
 the agent itself uses scripted responses and the optional judge still uses a
 live model.
+
+Write a self-contained HTML report with deterministic checks and all included
+models. `--html` writes `report.html` in the current directory; pass a path to
+choose another destination. The report includes model and result filters, so
+you can isolate one model or show failures only:
+
+```sh
+./.venv/bin/python -m evals.run --model gpt-4o-mini --judge --html
+./.venv/bin/python -m evals.run --model gpt-4o-mini --model gpt-4.1 \
+  --judge --html eval-report.html
+```
 
 Unit tests are kept separately in `tests/`; run them from the repository root
 with:

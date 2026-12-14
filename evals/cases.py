@@ -75,6 +75,18 @@ def validate_case(case: Any, source: str = "case") -> None:
 		_raise(source, "'ticket_created.ticket' must be an object")
 	if not isinstance(case["mock_tools"], dict):
 		_raise(source, "'mock_tools' must be an object keyed by 'server.tool'")
+	for catalog_name in ("live_tool_catalog",):
+		catalog = case.get(catalog_name)
+		if catalog is not None and (
+			not isinstance(catalog, dict)
+			or any(
+				not isinstance(server, str)
+				or not isinstance(tool_names, list)
+				or any(not isinstance(tool, str) for tool in tool_names)
+				for server, tool_names in catalog.items()
+			)
+		):
+			_raise(source, f"'{catalog_name}' must map server names to tool-name arrays")
 	for tool_key, responses in case["mock_tools"].items():
 		if not isinstance(tool_key, str) or "." not in tool_key:
 			_raise(source, f"mock tool key {tool_key!r} must use 'server.tool' format")
@@ -118,6 +130,18 @@ def validate_case(case: Any, source: str = "case") -> None:
 		_validate_call_match(call, "expect.tool_calls.exact", source)
 	if "end_state" in expect and not isinstance(expect["end_state"], dict):
 		_raise(source, "'expect.end_state' must be an object keyed by dotted state paths")
+	for expectations_name in ("expect", "live_expect"):
+		expectations = case.get(expectations_name)
+		if expectations is None:
+			continue
+		if not isinstance(expectations, dict):
+			_raise(source, f"'{expectations_name}' must be an object")
+		output_contains = expectations.get("output_contains", {})
+		if not isinstance(output_contains, dict) or any(
+			not isinstance(path, str) or not isinstance(text, str)
+			for path, text in output_contains.items()
+		):
+			_raise(source, f"'{expectations_name}.output_contains' must map paths to text")
 
 	judge = case.get("judge")
 	if judge is not None:
