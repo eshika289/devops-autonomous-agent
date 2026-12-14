@@ -56,10 +56,10 @@ class ScriptedMCPTool(BaseTool):
 	"""LangChain-compatible tool that returns case-scripted responses."""
 
 	server: str
-	call_log: list[dict[str, Any]]
 	args_schema: dict[str, Any]
 	_responses: list[dict[str, Any]] = PrivateAttr()
 	_response_index: int = PrivateAttr(default=0)
+	_call_log: list[dict[str, Any]] = PrivateAttr()
 
 	def __init__(
 		self,
@@ -72,10 +72,10 @@ class ScriptedMCPTool(BaseTool):
 			name=name,
 			description=f"Mocked {server} MCP tool {name}.",
 			server=server,
-			call_log=call_log,
 			args_schema=_tool_schema(name),
 		)
 		self._responses = deepcopy(responses)
+		self._call_log = call_log
 
 	async def _arun(self, **arguments: Any) -> Any:
 		call = {
@@ -83,7 +83,7 @@ class ScriptedMCPTool(BaseTool):
 			"tool": self.name,
 			"arguments": deepcopy(arguments),
 		}
-		self.call_log.append(call)
+		self._call_log.append(call)
 		if self._response_index >= len(self._responses):
 			raise MockToolError(
 				f"Unexpected call to {self.server}.{self.name}: no scripted response remains"
@@ -116,23 +116,23 @@ class SafeFallbackMCPTool(BaseTool):
 	"""LangChain-compatible no-op tool for unconfigured live-model calls."""
 
 	server: str
-	call_log: list[dict[str, Any]]
 	args_schema: dict[str, Any]
+	_call_log: list[dict[str, Any]] = PrivateAttr()
 
 	def __init__(self, server: str, name: str, call_log: list[dict[str, Any]]) -> None:
 		super().__init__(
 			name=name,
 			description=f"Mocked {server} MCP tool {name}; performs no external action.",
 			server=server,
-			call_log=call_log,
 			args_schema=_tool_schema(name),
 		)
+		self._call_log = call_log
 
 	async def _arun(self, **arguments: Any) -> Any:
 		result = {
 			"error": "No case mock is configured; no external action was performed."
 		}
-		self.call_log.append(
+		self._call_log.append(
 			{
 				"server": self.server,
 				"tool": self.name,
